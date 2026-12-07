@@ -1,7 +1,7 @@
 [package]
-name = "cmd"
 description = "The Tauri command layer of Arsu: the IPC surface, its wire types and the app state behind it"
 edition.workspace = true
+name = "cmd"
 publish.workspace = true
 version.workspace = true
 
@@ -14,22 +14,22 @@ storage = { workspace = true }
 vault-core = { workspace = true }
 vault-sync = { workspace = true }
 
-rustix = { workspace = true, features = ["fs", "system", "time"] }
-serde = { workspace = true }
-serde_json = { workspace = true }
-sha2 = { workspace = true }
-tokio = { workspace = true, features = ["macros", "time"] }
-snow = { workspace = true }
-tauri = { workspace = true }
 base64 = { workspace = true }
 hex = { workspace = true }
 log = { workspace = true }
 regex = { workspace = true }
+rustix = { workspace = true, features = ["fs", "system", "time"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+snow = { workspace = true }
+tauri = { workspace = true }
 thiserror = { workspace = true }
 time = { workspace = true }
+tokio = { workspace = true, features = ["macros", "time"] }
 uuid = { workspace = true }
-zip = { workspace = true }
 zeroize = { workspace = true }
+zip = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 arboard = { workspace = true }

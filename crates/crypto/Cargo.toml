@@ -1,9 +1,9 @@
 [package]
-name = "crypto"
 description = "Argon2id key derivation and XChaCha20-Poly1305 encryption for the Arsu vault"
-version = { workspace = true }
 edition = { workspace = true }
+name = "crypto"
 publish = { workspace = true }
+version = { workspace = true }
 
 [dependencies]
 argon2 = { workspace = true }

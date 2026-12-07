@@ -1,7 +1,7 @@
 [package]
-name = "ble-android"
 description = "Arsu as a Bluetooth LE peripheral on Android: advertises, serves Arsu's GATT service, moves sync chunks, decides nothing"
 edition.workspace = true
+name = "ble-android"
 publish.workspace = true
 version.workspace = true
 # Names the Gradle project the app includes (see build.rs).

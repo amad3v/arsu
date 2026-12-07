@@ -2,7 +2,7 @@
 # group_imports = "StdExternalCrate"
 reorder_imports = true
 # imports_layout = "Vertical"
-tab_spaces = 2
 reorder_modules = true
+tab_spaces = 2
 # reorder_impl_items = true
 remove_nested_parens = true

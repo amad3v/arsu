@@ -1,9 +1,9 @@
 [package]
-name = "vault-sync"
 description = "Arsu's offline vault sync: merge, device trust, protocol and Noise sessions, without I/O"
-version = { workspace = true }
 edition = { workspace = true }
+name = "vault-sync"
 publish = { workspace = true }
+version = { workspace = true }
 
 [dependencies]
 vault-core = { workspace = true }

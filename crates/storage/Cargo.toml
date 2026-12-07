@@ -1,9 +1,9 @@
 [package]
-name = "storage"
 description = "Crash-safe vault and settings file storage for Arsu"
-version = { workspace = true }
 edition = { workspace = true }
+name = "storage"
 publish = { workspace = true }
+version = { workspace = true }
 
 [dependencies]
 crypto = { workspace = true }

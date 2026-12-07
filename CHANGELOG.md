@@ -3,6 +3,47 @@
 Every notable change to Arsu, newest first. A release's notes are its
 section here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [1.2.4] — 2026-12-07
+
+A maintenance release: dependencies with security advisories are
+updated, the About dialog on the desktop no longer scrolls as a whole, and
+the QR scanner keeps to the camera that works on phones whose first choice
+fails.
+
+### Fixed
+
+- **About, on the desktop:** the whole dialog scrolled, on every tab,
+  because the licence's full length counted toward its height. Now the
+  dialog fits its tabs and only the licence text scrolls, in its box, as
+  it already did on Android.
+- **QR scanner, Android:** on phones where the rear camera the system
+  picks makes the camera service fail, the scanner moves to another
+  camera (1.2.3) and remembers it, but only once it had shown pictures
+  for two seconds. A quick scan was over sooner, so the camera was
+  forgotten and the next scan failed and waited again. A code read now
+  proves the camera works, too.
+
+### Changed
+
+- **Sync:** `snow` 0.10.3, the Noise library that encrypts sync sessions
+  and sync files (RUSTSEC-2026-0626: a failed handshake was not fully
+  rolled back). Arsu ends a session at its first error and never reused
+  a failed handshake; it now requires the fixed version. Its X25519,
+  `curve25519-dalek`, moves to 5.1 (RUSTSEC-2026-0620).
+- `serde_json` 1.0.157, which reads Aegis and 2FAS backups
+  (RUSTSEC-2026-0649, RUSTSEC-2026-0650).
+- Tauri 2.13, with the GTK 3 bindings it links (`gtk` 0.19, `glib`
+  0.22): the `glib` `VariantStrIter` advisory no longer applies.
+- `url` 2.5.9 and `cookie` 0.18.3, both from Tauri (RUSTSEC-2026-0592,
+  RUSTSEC-2026-0594), and `pin-project-lite` 0.2.19 in place of a yanked
+  version.
+- The `.deb` and `.rpm` packages now contain
+  `/usr/lib/Arsu/gstreamer-1.0/libgsttauriasset.so`, a GStreamer plugin
+  that Tauri 2.13 adds to every package so apps can play audio and video
+  from their own files. Arsu plays no media and leaves that feature
+  (Tauri's asset protocol) off, so the plugin is never used. The AUR
+  packages and the bare `arsu` binary don't include it.
+
 ## [1.2.3] — 2026-11-12
 
 ### Fixed

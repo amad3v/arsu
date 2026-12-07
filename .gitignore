@@ -4,13 +4,9 @@ dist
 .vscode
 target
 *.bkp
-# LeanKG code-graph index (local tool state)
-.leankg/
 planning/
 # Signing keys and their passwords never go in the repo
 *.jks
 *.keystore
 keystore.properties
 __pycache__/
-# Claude Code agent notes (local tool state)
-.claude/

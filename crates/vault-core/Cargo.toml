@@ -1,9 +1,9 @@
 [package]
-name = "vault-core"
 description = "The Arsu vault file format: envelope header and decrypted payload"
-version = { workspace = true }
 edition = { workspace = true }
+name = "vault-core"
 publish = { workspace = true }
+version = { workspace = true }
 
 [dependencies]
 crypto = { workspace = true }

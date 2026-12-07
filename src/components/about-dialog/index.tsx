@@ -178,17 +178,17 @@ const AboutContent: Component = () => {
                 {/*
                   Fills the panel, whose height the other tabs set: the text
                   scrolls in it (edges fading, no scrollbar) rather than
-                  making the dialog as tall as the licence.
+                  making the dialog as tall as the licence. The text is laid
+                  over the box (absolute), so its length never counts toward
+                  the panel's height: as a flex item, a basis of 0% counts as
+                  the content's height wherever the dialog's height isn't
+                  fixed, as on the desktop.
                 */}
-                <div
-                  class={
-                    'border border-border rounded-md bg-bg-input flex flex-1 flex-col h-0 min-h-40'
-                  }
-                >
+                <div class={'border border-border rounded-md bg-bg-input flex-1 min-h-40 relative'}>
                   <pre
                     ref={scrollFade}
                     class={
-                      'scroll-fade text-xs text-text-muted font-mono p-3 flex-1 select-text whitespace-pre-wrap overflow-y-auto'
+                      'scroll-fade text-xs text-text-muted font-mono p-3 select-text whitespace-pre-wrap inset-0 absolute overflow-y-auto'
                     }
                   >
                     {licenseText}

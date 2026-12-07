@@ -1,9 +1,9 @@
 [package]
-name = "qr"
 description = "Validated OTP accounts: otpauth:// URIs, QR codes and manual entry"
-version = { workspace = true }
 edition = { workspace = true }
+name = "qr"
 publish = { workspace = true }
+version = { workspace = true }
 
 [dependencies]
 otp = { workspace = true }

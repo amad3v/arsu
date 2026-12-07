@@ -331,6 +331,32 @@ describe('the camera the scanner moved to', () => {
     expect(camerasAskedFor()[2]).toMatchObject({ deviceId: { exact: 'main' } });
   });
 
+  it('is remembered by name as soon as it reads a code', async () => {
+    const broken = fakeStream('broken');
+    getUserMedia.mockResolvedValueOnce(broken.stream).mockResolvedValue(fakeStream('main').stream);
+    enumerateDevices.mockResolvedValue([
+      camera('broken', 'environment', 4608),
+      camera('main', 'environment', 4608),
+    ]);
+    // The code is in front of the camera the scanner moves to, so its first frame reads it.
+    let codeInView = false;
+    const read = vi.fn(() =>
+      Promise.resolve<QrScan>(
+        codeInView ? { status: 'found', text: INVITATION } : { status: 'not-found' },
+      ),
+    );
+    vi.mocked(createFrameReader).mockReturnValue({ read, close: vi.fn() });
+    const { onScan } = renderScanner();
+    await waitFor(() => expect(getUserMedia).toHaveBeenCalledOnce());
+    broken.track.readyState = 'ended';
+    await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(2));
+
+    codeInView = true;
+
+    await waitFor(() => expect(onScan).toHaveBeenCalledWith(INVITATION));
+    expect(localStorage.getItem(CAMERA_KEY)).toBe('main');
+  });
+
   it("is not needed when the system's own camera works: nothing is remembered", async () => {
     fastClock();
     getUserMedia.mockResolvedValue(fakeStream('main').stream);

@@ -1,9 +1,9 @@
 [package]
-name = "interop"
 description = "Import from Aegis and 2FAS backups, and export to Aegis"
-version = { workspace = true }
 edition = { workspace = true }
+name = "interop"
 publish = { workspace = true }
+version = { workspace = true }
 
 [dependencies]
 qr = { workspace = true }

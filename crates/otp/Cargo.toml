@@ -1,9 +1,9 @@
 [package]
-name = "otp"
 description = "RFC 4226 HOTP and RFC 6238 TOTP code generation for Arsu"
-version = { workspace = true }
 edition = { workspace = true }
+name = "otp"
 publish = { workspace = true }
+version = { workspace = true }
 
 [dependencies]
 hmac = { workspace = true }

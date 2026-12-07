@@ -135,6 +135,7 @@ const Viewfinder: Component<{
       // Closed, or the camera changed, while the frame was read.
       if (gone || stream !== from) return;
       if (result.status === 'found') {
+        proveCamera(from);
         if (props.accept(result.text)) {
           letGo();
           props.onScan(result.text);
@@ -146,18 +147,25 @@ const Viewfinder: Component<{
     timer = setTimeout(() => void scan(preview, from), FRAME_INTERVAL_MS);
   }
 
-  /**
-   * Remembers a camera the scanner chose once it has shown pictures for a
-   * while. The system's own choice, when it works, needs no remembering.
-   */
+  /** A camera that has shown pictures for a while works. */
   function notePicture(from: MediaStream) {
     const now = performance.now();
     firstPicture ??= now;
-    if (!proven && now - firstPicture >= CAMERA_PROVEN_MS) {
-      proven = true;
-      const { name } = cameraOf(from);
-      if (chosen && name !== '') rememberCamera(name);
-    }
+    if (now - firstPicture >= CAMERA_PROVEN_MS) proveCamera(from);
+  }
+
+  /**
+   * Remembers the camera in use, once it is known to work, if the scanner
+   * chose it: the system's own choice, when it works, needs no remembering.
+   * A code read proves it as well as time does, and a scan is often over
+   * before that time: without it, the camera moved to would be forgotten,
+   * and the next scan would start with the one that stops again.
+   */
+  function proveCamera(from: MediaStream) {
+    if (proven) return;
+    proven = true;
+    const { name } = cameraOf(from);
+    if (chosen && name !== '') rememberCamera(name);
   }
 
   /**
