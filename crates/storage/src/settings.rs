@@ -138,6 +138,8 @@ pub struct Settings {
   pub theme: Theme,
   pub auto_lock_minutes: AutoLockMinutes,
   pub clipboard_clear_seconds: ClipboardClearSeconds,
+  /// The account list opens one group at a time rather than several.
+  pub one_group_open: bool,
 }
 
 /// Reads and writes the settings file.
@@ -218,6 +220,7 @@ mod tests {
     assert_eq!(settings.theme, Theme::System);
     assert_eq!(settings.auto_lock_minutes.get(), 5);
     assert_eq!(settings.clipboard_clear_seconds.get(), 20);
+    assert!(!settings.one_group_open);
   }
 
   #[test]
@@ -228,6 +231,7 @@ mod tests {
       theme: Theme::Dark,
       auto_lock_minutes: AutoLockMinutes::try_from(15).unwrap(),
       clipboard_clear_seconds: ClipboardClearSeconds::try_from(45).unwrap(),
+      one_group_open: true,
     };
 
     store.save(&settings).unwrap();
@@ -252,6 +256,7 @@ mod tests {
         "theme": "system",
         "auto_lock_minutes": 5,
         "clipboard_clear_seconds": 20,
+        "one_group_open": false,
       })
     );
   }

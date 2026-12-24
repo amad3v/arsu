@@ -27,7 +27,12 @@ function mockBackend(vaultExists: () => boolean, unlocked = false) {
     (cmd) => {
       switch (cmd) {
         case 'get_settings':
-          return { theme: 'system', autoLockMinutes: 5, clipboardClearSeconds: 20 };
+          return {
+            theme: 'system',
+            autoLockMinutes: 5,
+            clipboardClearSeconds: 20,
+            oneGroupOpen: false,
+          };
         case 'vault_exists':
           return vaultExists();
         case 'is_unlocked':

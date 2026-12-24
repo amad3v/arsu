@@ -1,7 +1,7 @@
 import { Dialog } from '@ark-ui/solid/dialog';
 import { Show } from 'solid-js';
 
-import { createBackDismiss } from '@cpt/back-dismiss';
+import { createTouchOverlay } from '@cpt/back-dismiss';
 import { DialogPortal } from '@cpt/modal/dialog-portal';
 import { scrollFade } from '@cpt/scroll-fade';
 import { SheetModal } from '@cpt/sheet';
@@ -31,7 +31,7 @@ export const Modal: ParentComponent<ModalProps> = (props) => (
 
 /** The desktop's centred dialog, or the touch interface's full-screen page. */
 const CentredOrPage: ParentComponent<ModalProps> = (props) => {
-  createBackDismiss(
+  createTouchOverlay(
     () => props.open,
     () => props.onClose(),
     TOUCH_UI,
@@ -50,7 +50,7 @@ const CentredOrPage: ParentComponent<ModalProps> = (props) => {
       unmountOnExit
     >
       <DialogPortal>
-        <Dialog.Backdrop class={'modal-backdrop bg-black/60 inset-0 fixed z-40'} />
+        <Dialog.Backdrop class={'modal-backdrop bg-black/60 inset-0 fixed z-50'} />
 
         <Dialog.Positioner
           class={

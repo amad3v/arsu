@@ -128,6 +128,8 @@ pub struct EntrySummary {
   pub digits: u8,
   /// The TOTP time step in seconds; `None` for HOTP.
   pub period: Option<u64>,
+  /// The id of the group it is in.
+  pub group_id: Option<String>,
 }
 
 impl From<&Entry> for EntrySummary {
@@ -143,8 +145,18 @@ impl From<&Entry> for EntrySummary {
       otp_type,
       digits,
       period,
+      group_id: entry.group.clone(),
     }
   }
+}
+
+/// One account group.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupSummary {
+  /// How commands name it. A rename changes it.
+  pub id: String,
+  pub name: String,
 }
 
 /// A computed code: the only form an entry's secret takes on its way
@@ -447,6 +459,9 @@ pub struct AboutInfo {
   pub webview_name: String,
   /// The `WebView`'s version, or `None` if it cannot be read.
   pub webview_version: Option<String>,
+  /// The vault version this app writes and syncs with, not the file's:
+  /// devices sync only with the same one.
+  pub vault_version: u16,
   /// Where the vault is; `None` on Android, which shows no paths.
   pub vault_path: Option<String>,
   /// Where the settings are; `None` on Android.
@@ -490,6 +505,8 @@ pub struct Settings {
   pub theme: Theme,
   pub auto_lock_minutes: u32,
   pub clipboard_clear_seconds: u32,
+  /// The account list opens one group at a time rather than several.
+  pub one_group_open: bool,
 }
 
 impl From<&storage::Settings> for Settings {
@@ -498,6 +515,7 @@ impl From<&storage::Settings> for Settings {
       theme: settings.theme,
       auto_lock_minutes: settings.auto_lock_minutes.get(),
       clipboard_clear_seconds: settings.clipboard_clear_seconds.get(),
+      one_group_open: settings.one_group_open,
     }
   }
 }
@@ -513,6 +531,8 @@ pub struct SettingsUpdate {
   pub auto_lock_minutes: Option<u32>,
   #[serde(default)]
   pub clipboard_clear_seconds: Option<u32>,
+  #[serde(default)]
+  pub one_group_open: Option<bool>,
 }
 
 impl SettingsUpdate {
@@ -534,6 +554,7 @@ impl SettingsUpdate {
       clipboard_clear_seconds: self
         .clipboard_clear_seconds
         .map_or(Ok(settings.clipboard_clear_seconds), TryInto::try_into)?,
+      one_group_open: self.one_group_open.unwrap_or(settings.one_group_open),
     })
   }
 }
@@ -575,6 +596,7 @@ mod tests {
       otp,
       icon: None,
       tags: Vec::new(),
+      group: None,
       notes: None,
       created_at: 0,
       updated_at: 0,
@@ -605,6 +627,7 @@ mod tests {
         "otpType": "totp",
         "digits": 6,
         "period": 45,
+        "groupId": null,
       })
     );
     assert_eq!(
@@ -616,6 +639,7 @@ mod tests {
         "otpType": "hotp",
         "digits": 8,
         "period": null,
+        "groupId": null,
       })
     );
   }
@@ -734,7 +758,12 @@ mod tests {
   fn settings_go_out_in_camel_case() {
     assert_eq!(
       wire(&Settings::from(&storage::Settings::default())),
-      json!({ "theme": "system", "autoLockMinutes": 5, "clipboardClearSeconds": 20 })
+      json!({
+        "theme": "system",
+        "autoLockMinutes": 5,
+        "clipboardClearSeconds": 20,
+        "oneGroupOpen": false,
+      })
     );
   }
 
@@ -743,12 +772,14 @@ mod tests {
     let update: SettingsUpdate = serde_json::from_value(json!({ "autoLockMinutes": 15 })).unwrap();
     let current = storage::Settings {
       theme: Theme::Dark,
+      one_group_open: true,
       ..storage::Settings::default()
     };
 
     let updated = update.apply_to(&current).unwrap();
 
     assert_eq!(updated.theme, Theme::Dark);
+    assert!(updated.one_group_open);
     assert_eq!(updated.auto_lock_minutes.get(), 15);
     assert_eq!(
       updated.clipboard_clear_seconds,
@@ -757,6 +788,7 @@ mod tests {
 
     let everything: SettingsUpdate = serde_json::from_value(json!({
       "theme": "light", "autoLockMinutes": 1, "clipboardClearSeconds": 60,
+      "oneGroupOpen": true,
     }))
     .unwrap();
     assert_eq!(
@@ -765,6 +797,7 @@ mod tests {
         theme: Theme::Light,
         auto_lock_minutes: AutoLockMinutes::try_from(1).unwrap(),
         clipboard_clear_seconds: ClipboardClearSeconds::try_from(60).unwrap(),
+        one_group_open: true,
       }
     );
   }
@@ -811,6 +844,7 @@ mod tests {
       tauri_version: "2.11.6".to_owned(),
       webview_name: "WebKitGTK".to_owned(),
       webview_version: Some("2.50.1".to_owned()),
+      vault_version: 3,
       vault_path: Some("/v".to_owned()),
       settings_path: Some("/s".to_owned()),
     };
@@ -822,6 +856,7 @@ mod tests {
         "tauriVersion": "2.11.6",
         "webviewName": "WebKitGTK",
         "webviewVersion": "2.50.1",
+        "vaultVersion": 3,
         "vaultPath": "/v",
         "settingsPath": "/s",
       })

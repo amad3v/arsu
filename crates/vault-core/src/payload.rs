@@ -6,7 +6,7 @@ use zeroize::Zeroizing;
 
 use otp::Algorithm;
 
-use crate::{SecretBytes, SyncState, VaultCoreError, cbor};
+use crate::{GroupError, Groups, SecretBytes, SyncState, VaultCoreError, cbor};
 
 /// The decrypted contents of a vault: everything inside the ciphertext.
 ///
@@ -17,10 +17,8 @@ use crate::{SecretBytes, SyncState, VaultCoreError, cbor};
 /// every entry marked deleted becomes a [`Tombstone`] and its contents
 /// are dropped, so the next save no longer holds them.
 ///
-/// The other way round, an older build reads this payload too: it finds
-/// only live entries (a missing `deleted_at` reads as "not deleted") and
-/// ignores the `tombstones` list and the sync state, which it then drops
-/// when it saves (the device must then be paired again).
+/// An older build does not open this payload: the header's version tells
+/// it to refuse.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(from = "LegacyPayload")]
 pub struct VaultPayload {
@@ -37,6 +35,8 @@ pub struct VaultPayload {
   pub tombstones: Vec<Tombstone>,
   /// This device's sync identity and the devices it trusts.
   pub sync: SyncState,
+  /// The account groups.
+  pub groups: Groups,
 }
 
 /// A deleted entry, reduced to what sync needs: which entry, and when it
@@ -77,6 +77,7 @@ impl VaultPayload {
       entries: Vec::new(),
       tombstones: Vec::new(),
       sync: SyncState::default(),
+      groups: Groups::default(),
     }
   }
 
@@ -125,6 +126,58 @@ impl VaultPayload {
     self.tombstones.push(Tombstone::new(id, now));
     true
   }
+
+  /// Renames a group, its accounts following. Returns its new key.
+  ///
+  /// # Errors
+  ///
+  /// As [`Groups::rename`]; nothing changes then.
+  pub fn rename_group(&mut self, key: &str, name: &str, now: u64) -> Result<String, GroupError> {
+    let new_key = self.groups.rename(key, name, now)?;
+    if new_key != key {
+      self.regroup(key, Some(&new_key), now);
+    }
+    Ok(new_key)
+  }
+
+  /// Deletes a group; its accounts stay, ungrouped.
+  ///
+  /// # Errors
+  ///
+  /// [`GroupError::NotFound`].
+  pub fn delete_group(&mut self, key: &str, now: u64) -> Result<(), GroupError> {
+    self.groups.delete(key, now)?;
+    self.regroup(key, None, now);
+    Ok(())
+  }
+
+  /// Deletes a group and every account in it.
+  ///
+  /// # Errors
+  ///
+  /// [`GroupError::NotFound`].
+  pub fn delete_group_and_entries(&mut self, key: &str, now: u64) -> Result<(), GroupError> {
+    self.groups.delete(key, now)?;
+    let ids: Vec<Uuid> = self
+      .entries
+      .iter()
+      .filter(|entry| entry.group.as_deref() == Some(key))
+      .map(|entry| entry.id)
+      .collect();
+    for id in ids {
+      self.delete_entry(id, now);
+    }
+    Ok(())
+  }
+
+  fn regroup(&mut self, from: &str, to: Option<&str>, now: u64) {
+    for entry in &mut self.entries {
+      if entry.group.as_deref() == Some(from) {
+        entry.group = to.map(str::to_owned);
+        entry.updated_at = now;
+      }
+    }
+  }
 }
 
 impl Default for VaultPayload {
@@ -151,6 +204,9 @@ pub struct Entry {
   /// answer that hasn't been made yet.
   pub icon: Option<String>,
   pub tags: Vec<String>,
+  /// The key of the group the account is in (see [`Groups`]).
+  #[serde(default)]
+  pub group: Option<String>,
   pub notes: Option<String>,
   /// Unix seconds. No calendar/timezone handling lives in this crate —
   /// there's nothing here that needs it, so no date/time crate
@@ -169,6 +225,8 @@ struct LegacyPayload {
   tombstones: Vec<Tombstone>,
   #[serde(default)]
   sync: SyncState,
+  #[serde(default)]
+  groups: Groups,
 }
 
 /// An [`Entry`] as read, with the `deleted_at` that older payloads may
@@ -183,6 +241,8 @@ struct LegacyEntry {
   otp: OtpConfig,
   icon: Option<String>,
   tags: Vec<String>,
+  #[serde(default)]
+  group: Option<String>,
   notes: Option<String>,
   created_at: u64,
   updated_at: u64,
@@ -197,6 +257,7 @@ impl From<LegacyPayload> for VaultPayload {
       entries: Vec::with_capacity(legacy.entries.len()),
       tombstones: legacy.tombstones,
       sync: legacy.sync,
+      groups: legacy.groups,
     };
     for entry in legacy.entries {
       match entry.deleted_at {
@@ -211,6 +272,7 @@ impl From<LegacyPayload> for VaultPayload {
           otp: entry.otp,
           icon: entry.icon,
           tags: entry.tags,
+          group: entry.group,
           notes: entry.notes,
           created_at: entry.created_at,
           updated_at: entry.updated_at,
@@ -259,6 +321,7 @@ mod tests {
       },
       icon: None,
       tags: vec!["work".to_string()],
+      group: None,
       notes: None,
       created_at: 1_700_000_000,
       updated_at: 1_700_000_000,
@@ -411,18 +474,18 @@ mod tests {
   /// The payload as format versions up to 1.1 wrote it: tombstones were
   /// entries with `deleted_at` set, and there was no `tombstones` list.
   mod legacy {
-    use serde::{Deserialize, Serialize};
+    use serde::Serialize;
     use uuid::Uuid;
 
     use crate::OtpConfig;
 
-    #[derive(Serialize, Deserialize)]
+    #[derive(Serialize)]
     pub struct Payload {
       pub vault_id: Uuid,
       pub entries: Vec<Entry>,
     }
 
-    #[derive(Serialize, Deserialize)]
+    #[derive(Serialize)]
     pub struct Entry {
       pub id: Uuid,
       pub issuer: Option<String>,
@@ -509,23 +572,6 @@ mod tests {
   }
 
   #[test]
-  fn older_builds_still_read_the_new_payload_without_resurrecting_deletions() {
-    let mut payload = VaultPayload::new();
-    let live = sample_entry();
-    let dead = sample_entry();
-    let (live_id, dead_id) = (live.id, dead.id);
-    payload.entries.extend([live, dead]);
-    payload.delete_entry(dead_id, 1);
-
-    let bytes = payload.to_bytes().unwrap();
-    let old: legacy::Payload = ciborium::from_reader(bytes.as_slice()).unwrap();
-
-    assert_eq!(old.entries.len(), 1);
-    assert_eq!(old.entries[0].id, live_id);
-    assert_eq!(old.entries[0].deleted_at, None);
-  }
-
-  #[test]
   fn sync_state_round_trips_with_the_payload() {
     let mut payload = VaultPayload::new();
     payload.sync.devices.members.push(crate::Member {
@@ -549,6 +595,89 @@ mod tests {
     let decoded = VaultPayload::from_bytes(&legacy_bytes(&old)).unwrap();
 
     assert_eq!(decoded.sync, crate::SyncState::default());
+  }
+
+  /// The payload as version 2 wrote it: no groups anywhere.
+  fn as_version_2(payload: &VaultPayload) -> Vec<u8> {
+    let bytes = payload.to_bytes().unwrap();
+    let mut value: ciborium::Value = ciborium::from_reader(bytes.as_slice()).unwrap();
+    let fields = value.as_map_mut().unwrap();
+    fields.retain(|(key, _)| key.as_text() != Some("groups"));
+    for (key, entries) in fields {
+      if key.as_text() == Some("entries") {
+        for entry in entries.as_array_mut().unwrap() {
+          entry
+            .as_map_mut()
+            .unwrap()
+            .retain(|(key, _)| key.as_text() != Some("group"));
+        }
+      }
+    }
+    let mut out = Vec::new();
+    ciborium::into_writer(&value, &mut out).unwrap();
+    out
+  }
+
+  fn grouped_payload() -> (VaultPayload, Uuid) {
+    let mut payload = VaultPayload::new();
+    let group = payload.groups.create("Work", 1).unwrap();
+    let entry = Entry {
+      group: Some(group),
+      ..sample_entry()
+    };
+    let id = entry.id;
+    payload.entries.push(entry);
+    payload.entries.push(sample_entry());
+    (payload, id)
+  }
+
+  #[test]
+  fn an_older_payload_has_no_groups_and_loses_nothing() {
+    let mut payload = VaultPayload::new();
+    payload.entries.push(sample_entry());
+
+    let read = VaultPayload::from_bytes(&as_version_2(&payload)).unwrap();
+
+    assert_eq!(read.entries, payload.entries);
+    assert_eq!(read.entries[0].group, None);
+    assert_eq!(read.groups, Groups::default());
+  }
+
+  #[test]
+  fn groups_round_trip_through_cbor() {
+    let (payload, id) = grouped_payload();
+    let read = VaultPayload::from_bytes(&payload.to_bytes().unwrap()).unwrap();
+    assert_eq!(read.groups, payload.groups);
+    assert_eq!(read.entry(id).unwrap().group.as_deref(), Some("work"));
+  }
+
+  #[test]
+  fn renaming_a_group_moves_its_accounts() {
+    let (mut payload, id) = grouped_payload();
+    payload.rename_group("work", "Job", 9).unwrap();
+    let entry = payload.entry(id).unwrap();
+    assert_eq!(entry.group.as_deref(), Some("job"));
+    assert_eq!(entry.updated_at, 9);
+    assert_eq!(payload.entries[1].group, None);
+  }
+
+  #[test]
+  fn deleting_a_group_ungroups_its_accounts() {
+    let (mut payload, id) = grouped_payload();
+    payload.delete_group("work", 9).unwrap();
+    assert_eq!(payload.entry(id).unwrap().group, None);
+    assert_eq!(payload.entries.len(), 2);
+    assert!(payload.tombstones.is_empty());
+  }
+
+  #[test]
+  fn deleting_a_group_with_its_accounts_leaves_the_others() {
+    let (mut payload, id) = grouped_payload();
+    payload.delete_group_and_entries("work", 9).unwrap();
+    assert!(payload.entry(id).is_none());
+    assert_eq!(payload.entries.len(), 1);
+    assert_eq!(payload.tombstones, [Tombstone::new(id, 9)]);
+    assert!(!payload.groups.contains("work"));
   }
 
   fn contains(haystack: &[u8], needle: &[u8]) -> bool {

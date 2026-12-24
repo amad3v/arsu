@@ -11,7 +11,7 @@ vi.mock('@cpt/touch-ui', () => ({ isTouchUi: () => true }));
 
 const OFF: BiometricStatus = { supported: true, available: true, reason: null, enabled: false };
 
-const toggle = () => screen.findByRole('switch', { name: /Unlock with fingerprint or face/ });
+const toggle = () => screen.findByRole('switch', { name: /Unlock with biometrics/ });
 
 describe('BiometricSetting', () => {
   it('turns it on with the master password', async () => {

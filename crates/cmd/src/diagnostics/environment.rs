@@ -4,6 +4,7 @@
 //! names the user.
 
 use serde::Serialize;
+use vault_core::CURRENT_FORMAT_VERSION;
 
 /// The app, the operating system, the device and the runtime.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -29,6 +30,8 @@ pub struct App {
   pub build: &'static str,
   /// The commit it was built from, where CI built it.
   pub commit: String,
+  /// The vault version it writes and syncs with.
+  pub vault_version: u16,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -69,6 +72,7 @@ impl Environment {
           "release"
         },
         commit: commit.to_owned(),
+        vault_version: CURRENT_FORMAT_VERSION,
       },
       os,
       device,

@@ -92,6 +92,7 @@ const ExportVaultForm: Component<ExportVaultFormProps> = (props) => {
   const [error, setError] = createSignal<string | null>(null);
   const [outcome, setOutcome] = createSignal<ExportOutcome | null>(null);
   const [busy, setBusy] = createSignal(false);
+  const [withoutGroups, setWithoutGroups] = createSignal(false);
   const valid = () => checkNewPassword(password(), confirmation()).valid;
 
   async function submit(event: SubmitEvent) {
@@ -103,7 +104,7 @@ const ExportVaultForm: Component<ExportVaultFormProps> = (props) => {
     setError(null);
     setOutcome(null);
     try {
-      const saved = await exportToAegisFile(password());
+      const saved = await exportToAegisFile(password(), withoutGroups());
       if (saved) {
         setPassword('');
         setConfirmation('');
@@ -154,6 +155,16 @@ const ExportVaultForm: Component<ExportVaultFormProps> = (props) => {
             onConfirmationChange={setConfirmation}
             error={passwordError()}
           />
+
+          <label class={'text-sm flex gap-2 items-center'}>
+            <input
+              type={'checkbox'}
+              class={'accent-primary size-4'}
+              checked={withoutGroups()}
+              onChange={(event) => setWithoutGroups(event.currentTarget.checked)}
+            />
+            {'Export without groups'}
+          </label>
 
           <Show when={outcome() === 'cancelled'}>
             <p class={'subtle'} role={'status'}>

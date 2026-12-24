@@ -23,7 +23,7 @@ mod outcome;
 mod secret;
 pub mod twofas;
 
-pub use outcome::{ImportOutcome, KnownAccounts, SkipReason, SkippedEntry};
+pub use outcome::{ImportOutcome, ImportedAccount, KnownAccounts, SkipReason, SkippedEntry};
 
 /// The largest backup file the importers accept, 64 MiB. Real backups
 /// are far smaller, but Aegis embeds custom icons, which can add up.

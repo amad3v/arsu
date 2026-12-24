@@ -1,5 +1,5 @@
 import { Menu } from '@ark-ui/solid/menu';
-import { createSignal, For } from 'solid-js';
+import { createSignal, For, Show } from 'solid-js';
 
 import { AUTO_LOCK_MINUTES } from '@api/settings';
 import { AboutDialog } from '@cpt/about-dialog';
@@ -24,7 +24,7 @@ import type { Component, JSX } from 'solid-js';
  * of its values (the vault's behaviour, then the look), then the About
  * dialog.
  */
-export const SettingsMenu: Component = () => {
+export const SettingsMenu: Component<{ onGroups?: () => void }> = (props) => {
   const settings = useSettings();
   const [aboutOpen, setAboutOpen] = createSignal(false);
   let trigger: HTMLButtonElement | undefined;
@@ -65,6 +65,15 @@ export const SettingsMenu: Component = () => {
               if (seconds !== null) void settings.update({ clipboardClearSeconds: seconds });
             }}
           />
+
+          <Show when={props.onGroups}>
+            {(onGroups) => (
+              <Menu.Item value={'groups'} class={'menu-item'} onSelect={() => onGroups()()}>
+                <i class={'i-ph-folders text-text-muted size-4'} aria-hidden={'true'} />
+                {'Groups…'}
+              </Menu.Item>
+            )}
+          </Show>
 
           <Menu.Separator class={'menu-separator'} />
 

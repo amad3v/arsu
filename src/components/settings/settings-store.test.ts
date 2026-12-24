@@ -12,7 +12,12 @@ import { cacheTheme, readCachedTheme } from './theme';
 import type { SettingsStore } from './settings-store';
 import type { Settings } from '@app-types/api';
 
-const saved: Settings = { theme: 'light', autoLockMinutes: 15, clipboardClearSeconds: 30 };
+const saved: Settings = {
+  theme: 'light',
+  autoLockMinutes: 15,
+  clipboardClearSeconds: 30,
+  oneGroupOpen: false,
+};
 
 /** Lets pending IPC promises settle. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));

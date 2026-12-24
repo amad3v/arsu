@@ -104,7 +104,24 @@ export default defineConfig({
         border: 'var(--color-info-border)',
         text: 'var(--color-info-text)',
       },
+      leave: {
+        DEFAULT: 'var(--color-leave)',
+        text: 'var(--color-leave-text)',
+      },
+      snackbar: {
+        DEFAULT: 'var(--color-snackbar)',
+        text: 'var(--color-snackbar-text)',
+        action: 'var(--color-snackbar-action)',
+      },
     },
+  },
+  // Hover styles only where the pointer can hover: Android's WebView keeps
+  // `:hover` on whatever was tapped last. In `:where()`, as a media query's
+  // rules come after all others and would otherwise beat `active:`.
+  postprocess: (util) => {
+    if (!util.selector.includes(':hover')) return;
+    util.selector = util.selector.replace(/:hover(?![\w-])/g, ':where(:hover)');
+    util.parent = [util.parent, '@media (hover: hover)'].filter(Boolean).join(' $$ ');
   },
   rules: [
     // What a button's states change, and nothing else: its colours. Quick, on
@@ -131,6 +148,10 @@ export default defineConfig({
     'btn-base':
       'pressable inline-flex items-center justify-center gap-2 rounded-md px-3 py-2 text-sm font-medium',
     btn: 'btn-base border border-border bg-bg-card text-text shadow-sm hover:bg-bg-hover focus-visible:bg-bg-hover active:bg-bg-pressed',
+    // For a row's main button beside a smaller one: a tint of the whole row,
+    // set with `after:bg-*`, under both. The row is `relative isolate`.
+    'row-tint':
+      'after:(content-empty absolute inset-0 -z-1 rounded-[inherit] pointer-events-none transition-press)',
     'btn-primary':
       'btn-base border border-transparent bg-primary text-white shadow-sm hover:bg-primary-hover focus-visible:bg-primary-hover active:bg-primary-pressed',
     'btn-danger':

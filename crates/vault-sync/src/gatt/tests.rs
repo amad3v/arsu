@@ -184,6 +184,7 @@ fn snapshot_of(identity: &DeviceIdentity, trusted: &[PublicKey]) -> Snapshot {
       vault_id: Uuid::from_u128(1),
       entries: Vec::new(),
       tombstones: Vec::new(),
+      groups: vault_core::Groups::default(),
     },
     set,
   )
@@ -220,6 +221,7 @@ impl End {
           self.take(more);
         }
         LinkOutput::Finished => self.finished = true,
+        LinkOutput::Incompatible(version) => panic!("both sides run this build, not {version}"),
       }
     }
   }

@@ -1,6 +1,6 @@
-import { createMemo } from 'solid-js';
+import { createMemo, createSignal } from 'solid-js';
 
-import type { Accessor } from 'solid-js';
+import type { Accessor, Setter } from 'solid-js';
 
 /**
  * What a dialog is about, kept after its owner clears it.
@@ -13,4 +13,30 @@ import type { Accessor } from 'solid-js';
  */
 export function createDialogSubject<T>(subject: Accessor<T | null>): Accessor<T | null> {
   return createMemo<T | null>((previous) => subject() ?? previous, null);
+}
+
+export interface DialogOpening<T> {
+  subject: T;
+  /** Something is being saved: the dialog must neither close nor save again. */
+  busy: Accessor<boolean>;
+  setBusy: Setter<boolean>;
+}
+
+/**
+ * The dialog's latest opening, kept like its subject. Each one is new, with
+ * nothing busy, and content keyed on it starts over: also when the dialog
+ * reopens while still sliding away, which Ark neither remounts nor reports.
+ */
+export function createDialogOpening<T>(
+  subject: Accessor<T | null>,
+): Accessor<DialogOpening<T> | null> {
+  const current = createMemo(subject);
+  return createDialogSubject(
+    createMemo(() => {
+      const value = current();
+      if (value === null) return null;
+      const [busy, setBusy] = createSignal(false);
+      return { subject: value, busy, setBusy };
+    }),
+  );
 }

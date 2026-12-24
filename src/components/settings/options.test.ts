@@ -49,13 +49,24 @@ describe('parseClipboardClearSeconds', () => {
 });
 
 describe('applySettingsUpdate', () => {
-  const settings = { theme: 'system', autoLockMinutes: 5, clipboardClearSeconds: 20 } as const;
+  const settings = {
+    theme: 'system',
+    autoLockMinutes: 5,
+    clipboardClearSeconds: 20,
+    oneGroupOpen: false,
+  } as const;
 
   it('replaces the fields given, and leaves absent or null ones', () => {
     expect(applySettingsUpdate(settings, { autoLockMinutes: 10, theme: null })).toEqual({
       theme: 'system',
       autoLockMinutes: 10,
       clipboardClearSeconds: 20,
+      oneGroupOpen: false,
     });
+  });
+
+  it('keeps one group open at a time when the update leaves it out', () => {
+    const oneOpen = { ...settings, oneGroupOpen: true };
+    expect(applySettingsUpdate(oneOpen, { theme: 'dark' }).oneGroupOpen).toBe(true);
   });
 });

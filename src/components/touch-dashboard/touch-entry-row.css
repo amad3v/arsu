@@ -1,0 +1,19 @@
+/*
+ * Vertical touches scroll the list; the others are the row's own. (Not
+ * UnoCSS's `touch-pan-y`: its declaration reads variables nothing sets, so the
+ * browser drops it and takes every swipe for a scroll.)
+ */
+.swipe-layer {
+  touch-action: pan-y;
+}
+
+/* A swiped row follows the finger as it is, and springs back once released. */
+.swipe-layer:not([data-swiping]) {
+  transition: transform 150ms var(--ease-out-strong);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .swipe-layer:not([data-swiping]) {
+    transition: none;
+  }
+}

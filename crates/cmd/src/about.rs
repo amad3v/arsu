@@ -4,6 +4,7 @@
 use std::{fmt::Write, path::Path};
 
 use tauri::{AppHandle, WebviewWindow};
+use vault_core::CURRENT_FORMAT_VERSION;
 
 use crate::{
   dto::{AboutInfo, AppLink},
@@ -28,7 +29,8 @@ impl AppLink {
 
 impl AboutInfo {
   /// The app's name and version (from its package info), the Tauri and
-  /// `WebView` versions it runs on, and, on the desktop, its files' paths.
+  /// `WebView` versions it runs on, the vault version it writes and syncs
+  /// with, and, on the desktop, its files' paths.
   /// A phone app's files are private to it and out of the user's reach:
   /// Android shows no paths.
   #[must_use]
@@ -40,6 +42,7 @@ impl AboutInfo {
       tauri_version: tauri::VERSION.to_owned(),
       webview_name: WEBVIEW_NAME.to_owned(),
       webview_version: tauri::webview_version().ok(),
+      vault_version: CURRENT_FORMAT_VERSION,
       vault_path: SHOW_PATHS.then(|| display(state.paths().vault())),
       settings_path: SHOW_PATHS.then(|| display(state.paths().settings())),
     }
@@ -50,8 +53,8 @@ impl AboutInfo {
   pub fn details_text(&self) -> String {
     let webview = self.webview_version.as_deref().unwrap_or("unknown");
     let mut text = format!(
-      "{} {}\nTauri {}\n{} {webview}\n",
-      self.name, self.version, self.tauri_version, self.webview_name,
+      "{} {}\nTauri {}\n{} {webview}\nVault version {}\n",
+      self.name, self.version, self.tauri_version, self.webview_name, self.vault_version,
     );
     if let Some(path) = &self.vault_path {
       let _ = writeln!(text, "Vault: {path}");
@@ -155,12 +158,13 @@ mod tests {
       tauri_version: "2.11.6".to_owned(),
       webview_name: "WebKitGTK".to_owned(),
       webview_version: None,
+      vault_version: 3,
       vault_path: Some("/home/u/.local/share/arsu/vault".to_owned()),
       settings_path: Some("/home/u/.config/arsu/settings.json".to_owned()),
     };
     assert_eq!(
       info.details_text(),
-      "Arsu 1.0.0\nTauri 2.11.6\nWebKitGTK unknown\n\
+      "Arsu 1.0.0\nTauri 2.11.6\nWebKitGTK unknown\nVault version 3\n\
        Vault: /home/u/.local/share/arsu/vault\n\
        Settings: /home/u/.config/arsu/settings.json\n"
     );
@@ -174,12 +178,13 @@ mod tests {
       tauri_version: "2.12.0".to_owned(),
       webview_name: "Android System WebView".to_owned(),
       webview_version: Some("140.0".to_owned()),
+      vault_version: 3,
       vault_path: None,
       settings_path: None,
     };
     assert_eq!(
       info.details_text(),
-      "Arsu 1.1.0\nTauri 2.12.0\nAndroid System WebView 140.0\n"
+      "Arsu 1.1.0\nTauri 2.12.0\nAndroid System WebView 140.0\nVault version 3\n"
     );
   }
 }

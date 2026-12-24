@@ -25,6 +25,15 @@ export interface EntrySummary {
   digits: number;
   /** TOTP time step in seconds (1–300); null for HOTP. */
   period: number | null;
+  /** The id of the group it is in. */
+  groupId: string | null;
+}
+
+/** An account group. */
+export interface Group {
+  /** How commands name it. A rename changes it. */
+  id: string;
+  name: string;
 }
 
 export interface CodeResponse {
@@ -114,6 +123,8 @@ export interface AboutInfo {
   webviewName: string;
   /** The WebView's version, or null if it can't be read. */
   webviewVersion: string | null;
+  /** The vault version this app writes and syncs with: devices sync only with the same one. */
+  vaultVersion: number;
   /** Where the vault is; null on Android, which shows no paths. */
   vaultPath: string | null;
   /** Where the settings are; null on Android. */
@@ -204,6 +215,8 @@ export interface Settings {
   autoLockMinutes: AutoLockMinutes;
   /** 10..=60. */
   clipboardClearSeconds: number;
+  /** The account list opens one group at a time rather than several. */
+  oneGroupOpen: boolean;
 }
 
 /** A change to the settings: each field present and not null replaces the current value. */
@@ -211,6 +224,7 @@ export interface SettingsUpdate {
   theme?: Theme | null;
   autoLockMinutes?: AutoLockMinutes | null;
   clipboardClearSeconds?: number | null;
+  oneGroupOpen?: boolean | null;
 }
 
 /**
@@ -249,6 +263,10 @@ export type AppErrorKind =
   // Entries
   | 'EntryNotFound' // no active entry with that id (deleted meanwhile): refresh the list
   | 'InvalidEntryId' // the id is not a UUID: a frontend bug
+  // Groups
+  | 'InvalidGroupName' // empty, or longer than 50 characters
+  | 'GroupAlreadyExists' // names are unique, ignoring case
+  | 'GroupNotFound' // deleted or renamed meanwhile: refresh the list
   // Accounts being added — from a URI, the manual form, or an import
   | 'NotOtpauth' // the text is not an otpauth:// URI
   | 'MissingLabel' // neither an issuer nor an account name
@@ -314,7 +332,7 @@ export type AppErrorKind =
   | 'MistypedInvitationCode' // the typed invitation code fails its checksum
   | 'NotASyncFile' // the file is not an Arsu sync file
   | 'UnsupportedSyncFileVersion' // the sync file was made by a newer Arsu
-  | 'UnsupportedSyncProtocol' // the other device speaks a newer sync protocol
+  | 'UnsupportedSyncProtocol' // the two devices have different versions of Arsu
   | 'SyncFileForAnotherDevice' // the sync file is encrypted for another device
   | 'NoMatchingInvitation' // the join file's invitation expired or was used
   | 'OwnSyncFile' // the sync file was made by this device

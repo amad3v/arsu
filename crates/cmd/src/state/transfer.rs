@@ -8,11 +8,12 @@
 use std::path::PathBuf;
 
 use interop::{
-  BackupFormat, ImportOutcome, InteropError, KnownAccounts, MAX_IMPORT_BYTES, aegis, twofas,
+  BackupFormat, ImportOutcome, ImportedAccount, InteropError, KnownAccounts, MAX_IMPORT_BYTES,
+  aegis, twofas,
 };
 use storage::VaultStorage;
 use uuid::Uuid;
-use vault_core::Entry;
+use vault_core::{Entry, Groups};
 
 use super::{AppState, entries::new_entry, lock};
 use crate::{
@@ -149,22 +150,33 @@ impl AppState {
 
   fn add_imported(&self, outcome: ImportOutcome) -> Result<ImportSummary, AppError> {
     let now = unix_now()?;
-    let entries: Vec<Entry> = outcome
-      .imported
-      .into_iter()
-      .map(|account| new_entry(account, now))
-      .collect();
-    let imported_ids = entries.iter().map(|entry| entry.id.to_string()).collect();
+    let mut imported_ids = Vec::with_capacity(outcome.imported.len());
 
-    if !entries.is_empty() {
-      let storage = self.storage()?;
-      self
-        .session()
-        .commit(&storage, VaultStorage::save, |payload| {
-          payload.entries.extend(entries);
-          Ok(())
-        })?;
+    let storage = self.storage()?;
+    // One lock for the check and the save, so nothing changes in between.
+    let mut session = self.session();
+    let current = &session.unlocked()?.payload.groups;
+    let mut groups = current.clone();
+    for name in &outcome.groups {
+      groups.import(name, now);
     }
+    // A save rotates the backups: an import that changes nothing must not
+    // push real earlier ones out.
+    if !outcome.imported.is_empty() || groups != *current {
+      session.commit(&storage, VaultStorage::save, |payload| {
+        payload.groups = groups;
+        for ImportedAccount { account, group } in outcome.imported {
+          let entry = Entry {
+            group: group.and_then(|name| payload.groups.import(&name, now)),
+            ..new_entry(account, now)
+          };
+          imported_ids.push(entry.id.to_string());
+          payload.entries.push(entry);
+        }
+        Ok(())
+      })?;
+    }
+    drop(session);
 
     Ok(ImportSummary {
       imported_ids,
@@ -186,7 +198,8 @@ impl AppState {
 
   /// Exports every active entry to `file` as an encrypted Aegis vault,
   /// written as [`UserFile::write`] writes: on Linux, crash-safely and
-  /// readable only by the user (mode `0600`).
+  /// readable only by the user (mode `0600`). `without_groups` leaves the
+  /// groups out.
   ///
   /// # Errors
   ///
@@ -196,16 +209,23 @@ impl AppState {
   pub fn export_to_aegis(
     &self,
     password: &SecretString,
+    without_groups: bool,
     file: &ChosenFile,
   ) -> Result<(), AppError> {
     password::ensure_strong(password)?;
-    let entries: Vec<Entry> = {
+    let (entries, groups) = {
       let mut session = self.session();
       session.record_activity();
-      session.unlocked()?.payload.entries.clone()
+      let payload = &session.unlocked()?.payload;
+      let groups = if without_groups {
+        Groups::default()
+      } else {
+        payload.groups.clone()
+      };
+      (payload.entries.clone(), groups)
     };
     // scrypt; no lock is held meanwhile.
-    let export = aegis::export(&entries, password.expose())?;
+    let export = aegis::export(&entries, &groups, password.expose())?;
     file.write(&export)
   }
 }
@@ -307,7 +327,7 @@ mod tests {
     let export_path = source.dir.path().join("export.json");
     source
       .state
-      .export_to_aegis(&secret(EXPORT_PASSWORD), &export_path)
+      .export_to_aegis(&secret(EXPORT_PASSWORD), false, &export_path)
       .unwrap();
 
     let fixture = Fixture::unlocked();
@@ -497,7 +517,7 @@ mod tests {
     fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
 
     state
-      .export_to_aegis(&secret(EXPORT_PASSWORD), &path)
+      .export_to_aegis(&secret(EXPORT_PASSWORD), false, &path)
       .unwrap();
 
     assert_eq!(
@@ -518,7 +538,9 @@ mod tests {
 
     for error in [
       state.check_export(&secret("short")).unwrap_err(),
-      state.export_to_aegis(&secret("short"), &path).unwrap_err(),
+      state
+        .export_to_aegis(&secret("short"), false, &path)
+        .unwrap_err(),
     ] {
       assert_eq!(error.kind(), AppErrorKind::WeakPassword);
     }
@@ -540,7 +562,7 @@ mod tests {
 
     let error = fixture
       .state
-      .export_to_aegis(&secret(EXPORT_PASSWORD), &path)
+      .export_to_aegis(&secret(EXPORT_PASSWORD), false, &path)
       .unwrap_err();
 
     assert_eq!(error.kind(), AppErrorKind::FileWrite);
@@ -548,6 +570,104 @@ mod tests {
       error.message().starts_with("could not write "),
       "{}",
       error.message()
+    );
+  }
+
+  #[test]
+  fn restoring_a_backup_brings_the_groups_back() {
+    let source = Fixture::unlocked();
+    source.add_account("alice");
+    let id = source.state.list_entries().unwrap()[0].id.parse().unwrap();
+    source.state.create_group("Work").unwrap();
+    source.state.move_entries(&[id], Some("work")).unwrap();
+    let path = source.dir.path().join("export.json");
+
+    for (without_groups, expected) in [(false, Some("work")), (true, None)] {
+      source
+        .state
+        .export_to_aegis(&secret(EXPORT_PASSWORD), without_groups, &path)
+        .unwrap();
+      let fixture = Fixture::unlocked();
+      let bytes = fs::read(&path).unwrap();
+      let picked = register(&fixture, "export.json", &bytes, ImportFormat::Aegis);
+      fixture
+        .state
+        .import_file(&picked.token, Some(&secret(EXPORT_PASSWORD)))
+        .unwrap();
+
+      assert_eq!(
+        fixture.state.list_entries().unwrap()[0].group_id.as_deref(),
+        expected
+      );
+      assert_eq!(
+        fixture.state.list_groups().unwrap().is_empty(),
+        without_groups
+      );
+    }
+  }
+
+  #[test]
+  fn an_imported_group_joins_the_one_that_differs_only_by_case() {
+    let fixture = Fixture::unlocked();
+    let state = &fixture.state;
+    state.create_group("Work").unwrap();
+    let mut entry = aegis_entry("GitHub", "alice", "JBSWY3DPEHPK3PXP");
+    entry["groups"] = json!(["w"]);
+    let file = serde_json::to_vec(&json!({
+      "version": 1,
+      "header": { "slots": null, "params": null },
+      "db": {
+        "version": 3,
+        "entries": [entry],
+        "groups": [{ "uuid": "w", "name": "WORK" }],
+      },
+    }))
+    .unwrap();
+    let picked = register(&fixture, "aegis.json", &file, ImportFormat::Aegis);
+
+    state.import_file(&picked.token, None).unwrap();
+
+    let groups = state.list_groups().unwrap();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].name, "Work");
+    assert_eq!(
+      state.list_entries().unwrap()[0].group_id.as_deref(),
+      Some("work")
+    );
+  }
+
+  #[test]
+  fn an_import_that_changes_nothing_does_not_save() {
+    let fixture = Fixture::unlocked();
+    let state = &fixture.state;
+    let mut entry = aegis_entry("GitHub", "alice", "JBSWY3DPEHPK3PXP");
+    entry["groups"] = json!(["w"]);
+    let file = serde_json::to_vec(&json!({
+      "version": 1,
+      "header": { "slots": null, "params": null },
+      "db": {
+        "version": 3,
+        "entries": [entry],
+        "groups": [{ "uuid": "w", "name": "Work" }, { "uuid": "b", "name": " " }],
+      },
+    }))
+    .unwrap();
+    let import = || {
+      let picked = register(&fixture, "aegis.json", &file, ImportFormat::Aegis);
+      state.import_file(&picked.token, None).unwrap()
+    };
+    let id = import().imported_ids[0].parse().unwrap();
+    state.create_group("Home").unwrap();
+    state.move_entries(&[id], Some("home")).unwrap();
+    let saved = fs::read(fixture.paths().vault()).unwrap();
+
+    let summary = import();
+
+    assert_eq!(labels(&summary.duplicates), ["GitHub (alice)"]);
+    assert_eq!(fs::read(fixture.paths().vault()).unwrap(), saved);
+    assert_eq!(
+      state.list_entries().unwrap()[0].group_id.as_deref(),
+      Some("home")
     );
   }
 }

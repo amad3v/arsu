@@ -1,6 +1,8 @@
 use otp::Algorithm;
 use uuid::Uuid;
-use vault_core::{DeviceSet, Entry, Member, OtpConfig, PUBLIC_KEY_LEN, PublicKey, Tombstone};
+use vault_core::{
+  DeviceSet, Entry, Groups, Member, OtpConfig, PUBLIC_KEY_LEN, PublicKey, Tombstone,
+};
 
 use super::*;
 
@@ -17,6 +19,7 @@ fn entry() -> Entry {
     },
     icon: None,
     tags: vec!["work".to_string()],
+    group: None,
     notes: None,
     created_at: 1,
     updated_at: 2,
@@ -28,6 +31,11 @@ fn replica() -> Replica {
     vault_id: Uuid::from_u128(9),
     entries: vec![entry()],
     tombstones: vec![Tombstone::new(Uuid::from_u128(2), 3)],
+    groups: {
+      let mut groups = Groups::default();
+      groups.create("Work", 1).unwrap();
+      groups
+    },
   }
 }
 
@@ -73,15 +81,24 @@ fn messages_round_trip() {
 }
 
 #[test]
-fn a_snapshot_of_another_version_is_refused() {
-  let mut future = snapshot();
-  future.protocol = PROTOCOL_VERSION + 1;
-  let bytes = Message::Snapshot(Box::new(future)).encode().unwrap();
+fn a_snapshot_of_another_version_is_refused_and_says_which_device_to_update() {
+  assert_eq!(PROTOCOL_VERSION, vault_core::CURRENT_FORMAT_VERSION);
+  for (version, device) in [
+    (1, "the other device"),
+    (PROTOCOL_VERSION + 1, "this device"),
+  ] {
+    let mut other = snapshot();
+    other.protocol = version;
+    let bytes = Message::Snapshot(Box::new(other)).encode().unwrap();
 
-  assert!(matches!(
-    Message::decode(&bytes),
-    Err(ProtocolError::UnsupportedProtocol(2))
-  ));
+    let error = Message::decode(&bytes).unwrap_err();
+
+    assert!(matches!(error, ProtocolError::UnsupportedProtocol(v) if v == version));
+    assert!(
+      error.to_string().contains(&format!("update {device}")),
+      "{error}"
+    );
+  }
 }
 
 #[test]

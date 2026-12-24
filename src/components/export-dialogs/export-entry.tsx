@@ -1,16 +1,15 @@
-import { createSignal, onCleanup, onMount, Show } from 'solid-js';
+import { createSignal, onCleanup, Show } from 'solid-js';
 
 import { exportEntryQr, exportEntryQrWithBiometric } from '@api';
-import { errorMessage, isAppError, svgToDataUri } from '@api/lib';
-import { NO_BIOMETRICS, readBiometricStatus } from '@cpt/biometric';
+import { isAppError, svgToDataUri } from '@api/lib';
+import { ConfirmOwner, createWayIn } from '@cpt/confirm-owner';
 import { createDialogSubject } from '@cpt/dialog-subject';
 import { entryLabel } from '@cpt/entry-label';
 import { createFocusOnMount } from '@cpt/focus-on-mount';
 import { Modal } from '@cpt/modal';
-import { PasswordField } from '@cpt/password-field';
 import { isTouchUi } from '@cpt/touch-ui';
 
-import type { BiometricStatus, EntrySummary } from '@app-types/api';
+import type { EntrySummary } from '@app-types/api';
 import type { Component } from 'solid-js';
 
 export interface ExportEntryQrModalProps {
@@ -77,32 +76,12 @@ interface ExportEntryQrProps {
  * password and the secret-bearing QR code are dropped when it closes.
  */
 const ExportEntryQr: Component<ExportEntryQrProps> = (props) => {
-  const [password, setPassword] = createSignal('');
   const [svg, setSvg] = createSignal<string | null>(null);
-  const [passwordError, setPasswordError] = createSignal<string | null>(null);
-  const [error, setError] = createSignal<string | null>(null);
   const [hidden, setHidden] = createSignal(false);
-  const [busy, setBusy] = createSignal(false);
-  const [biometrics, setBiometrics] = createSignal<BiometricStatus>(NO_BIOMETRICS);
-  // The touch interface waits for the status before showing either way in,
-  // so that the password field doesn't flash up, keyboard and all.
-  const [statusRead, setStatusRead] = createSignal(!TOUCH_UI);
-  const [passwordChosen, setPasswordChosen] = createSignal(false);
-  let passwordInput: HTMLInputElement | undefined;
+  // Kept here: the form is gone while the QR code is on screen.
+  const wayIn = createWayIn();
   let hideTimer: ReturnType<typeof setTimeout> | undefined;
   let mounted = true;
-
-  const biometricReady = () => biometrics().enabled && biometrics().available;
-  const usePassword = () => !biometricReady() || passwordChosen();
-
-  onMount(() => {
-    if (!TOUCH_UI) return;
-    void readBiometricStatus().then((status) => {
-      if (!mounted) return;
-      setBiometrics(status);
-      setStatusRead(true);
-    });
-  });
 
   onCleanup(() => {
     mounted = false;
@@ -119,76 +98,6 @@ const ExportEntryQr: Component<ExportEntryQrProps> = (props) => {
       setHidden(true);
     }, QR_VISIBLE_MS);
   }
-
-  function choosePassword() {
-    setPasswordChosen(true);
-    queueMicrotask(() => passwordInput?.focus());
-  }
-
-  async function submit(event: SubmitEvent) {
-    event.preventDefault();
-    if (busy() || password() === '') return;
-
-    setBusy(true);
-    setPasswordError(null);
-    setError(null);
-    try {
-      show(await exportEntryQr(props.entry.id, password()));
-      setPassword('');
-    } catch (err) {
-      if (isAppError(err, 'EntryNotFound')) {
-        props.onMissing();
-      } else if (isAppError(err, 'WrongPassword')) {
-        setPasswordError('Incorrect password.');
-        passwordInput?.focus();
-        passwordInput?.select();
-      } else {
-        setError(errorMessage(err));
-      }
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function showWithBiometric() {
-    if (busy()) return;
-
-    setBusy(true);
-    setError(null);
-    try {
-      show(await exportEntryQrWithBiometric(props.entry.id));
-    } catch (err) {
-      if (isAppError(err, 'EntryNotFound')) {
-        props.onMissing();
-      } else if (isAppError(err, 'BiometricCancelled')) {
-        // The user can try again, or use the password.
-      } else if (isAppError(err, 'BiometricLockout')) {
-        setError('Too many attempts. Use your password.');
-        choosePassword();
-      } else if (
-        isAppError(err, 'BiometricInvalidated') ||
-        isAppError(err, 'BiometricNotEnabled') ||
-        isAppError(err, 'BiometricUnavailable')
-      ) {
-        setBiometrics(await readBiometricStatus());
-        choosePassword();
-      } else {
-        setError(errorMessage(err));
-      }
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const errorAlert = () => (
-    <Show when={error()}>
-      {(message) => (
-        <p class={'error'} role={'alert'}>
-          {message()}
-        </p>
-      )}
-    </Show>
-  );
 
   return (
     <Show
@@ -211,74 +120,23 @@ const ExportEntryQr: Component<ExportEntryQrProps> = (props) => {
 
           <Show when={hidden()}>
             <p class={'info'} role={'status'}>
-              {usePassword()
-                ? 'The QR code was hidden after a minute. Enter your password to show it again.'
-                : 'The QR code was hidden after a minute. Show it again with your fingerprint or face.'}
+              {"The QR code was hidden after a minute. Confirm it's you to show it again."}
             </p>
           </Show>
 
-          <Show when={statusRead()}>
-            <Show
-              when={usePassword()}
-              fallback={
-                <div class={'space-y-3'}>
-                  {errorAlert()}
-                  <button
-                    type={'button'}
-                    class={'btn-primary gap-2 w-full'}
-                    aria-disabled={busy() ? 'true' : undefined}
-                    onClick={() => void showWithBiometric()}
-                  >
-                    <i class={'i-ph-fingerprint size-5'} aria-hidden={'true'} />
-                    {busy() ? 'Waiting for your fingerprint or face…' : 'Show QR code'}
-                  </button>
-                  <button
-                    type={'button'}
-                    class={'text-base btn-ghost min-h-12 w-full'}
-                    onClick={() => choosePassword()}
-                  >
-                    {'Use password instead'}
-                  </button>
-                </div>
-              }
-            >
-              <form
-                class={'space-y-4'}
-                noValidate
-                onSubmit={(event) => {
-                  void submit(event);
-                }}
-              >
-                <PasswordField
-                  ref={(element) => {
-                    passwordInput = element;
-                    props.passwordRef(element);
-                  }}
-                  label={'Master password'}
-                  description={'Needed each time you show a QR code.'}
-                  value={password()}
-                  onValueChange={(value) => {
-                    setPassword(value);
-                    setPasswordError(null);
-                  }}
-                  error={passwordError()}
-                  autocomplete={'current-password'}
-                  capsLockHint
-                  required
-                />
-
-                {errorAlert()}
-
-                <button
-                  class={'btn-primary w-full'}
-                  disabled={busy() || password() === ''}
-                  type={'submit'}
-                >
-                  {busy() ? 'Checking password…' : 'Show QR code'}
-                </button>
-              </form>
-            </Show>
-          </Show>
+          <ConfirmOwner
+            label={'Show QR code'}
+            passwordDescription={'Needed each time you show a QR code.'}
+            passwordRef={props.passwordRef}
+            wayIn={wayIn}
+            onPassword={(password) => exportEntryQr(props.entry.id, password).then(show)}
+            onBiometric={() => exportEntryQrWithBiometric(props.entry.id).then(show)}
+            onError={(err) => {
+              if (!isAppError(err, 'EntryNotFound')) return false;
+              props.onMissing();
+              return true;
+            }}
+          />
         </div>
       }
     >

@@ -4,7 +4,7 @@ import { Portal } from 'solid-js/web';
 import { AUTO_LOCK_MINUTES } from '@api/settings';
 import { AboutDialog } from '@cpt/about-dialog';
 import { APP_NAME } from '@cpt/app-name';
-import { createBackDismiss } from '@cpt/back-dismiss';
+import { createTouchOverlay } from '@cpt/back-dismiss';
 import { useSettings } from '@cpt/settings';
 import { clipboardClearChoices, minutesLabel, secondsLabel } from '@cpt/settings/options';
 import { Sheet, SheetChoices } from '@cpt/sheet';
@@ -21,6 +21,7 @@ export interface SettingsPageProps {
   onClose: () => void;
   /** Called after a sync or pairing changed the vault. */
   onSynced: () => void;
+  onGroups: () => void;
 }
 
 /** Which setting's choices are showing in the sheet. */
@@ -39,7 +40,7 @@ export const SettingsPage: Component<SettingsPageProps> = (props) => {
   const [aboutOpen, setAboutOpen] = createSignal(false);
   const [syncOpen, setSyncOpen] = createSignal(false);
 
-  createBackDismiss(
+  createTouchOverlay(
     () => props.open,
     () => props.onClose(),
     true,
@@ -101,6 +102,10 @@ export const SettingsPage: Component<SettingsPageProps> = (props) => {
                 value={secondsLabel(settings.values.clipboardClearSeconds)}
                 onSelect={() => setPicking('clipboard')}
               />
+            </Group>
+
+            <Group title={'Accounts'}>
+              <Row icon={'i-ph-folders'} label={'Groups'} onSelect={() => props.onGroups()} />
             </Group>
 
             <Group title={'Devices'}>

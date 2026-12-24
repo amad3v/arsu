@@ -1,6 +1,6 @@
 //! The on-disk envelope: a plaintext header followed by the ciphertext.
 //!
-//! # Format version 2 (written by this build)
+//! # Format versions 2 and 3
 //!
 //! A fixed-size binary header, all integers big-endian, followed by the
 //! `XChaCha20-Poly1305` ciphertext (which ends in its 16-byte tag):
@@ -8,7 +8,7 @@
 //! | offset | size | field                                  |
 //! | -----: | ---: | -------------------------------------- |
 //! |      0 |    4 | [`MAGIC`] (`"VLT1"`)                   |
-//! |      4 |    2 | format version (`2`)                   |
+//! |      4 |    2 | format version (`2` or `3`)            |
 //! |      6 |    4 | Argon2id memory cost, KiB              |
 //! |     10 |    4 | Argon2id passes                        |
 //! |     14 |    4 | Argon2id lanes                         |
@@ -23,9 +23,13 @@
 //! after the magic, so a reader dispatches on it before parsing
 //! anything else.
 //!
-//! The format version also names the algorithm suite: version 2 means
-//! Argon2id v1.3 for the key and `XChaCha20-Poly1305` for the payload.
-//! Changing either is a new format version.
+//! The format version also names the algorithm suite: versions 2 and 3
+//! mean Argon2id v1.3 for the key and `XChaCha20-Poly1305` for the
+//! payload. Changing either is a new format version.
+//!
+//! Version 3 has the same header and encryption; its payload has account
+//! groups. The number covers the whole vault, contents included. This
+//! build writes version 3 and still reads version 2.
 //!
 //! # Format version 1 (read only)
 //!
@@ -33,9 +37,9 @@
 //! (`format_version`, `kdf_params`, `salt`, `nonce`, `ciphertext`) and
 //! authenticated no header. It is recognised by the byte after the
 //! magic being a CBOR map header (major type 5, `0xA0..=0xBF`) — never
-//! the first byte of a version-2 header, whose version field would have
+//! the first byte of a binary header, whose version field would have
 //! to be 40960 or higher. Version-1 vaults still open; the next save
-//! rewrites them as version 2.
+//! rewrites them in the current version.
 
 use serde::Deserialize;
 
@@ -46,8 +50,14 @@ use crate::VaultCoreError;
 /// 4-byte file signature, checked before anything else is parsed.
 pub const MAGIC: [u8; 4] = *b"VLT1";
 
-/// The format version this build writes.
-pub const CURRENT_FORMAT_VERSION: u16 = 2;
+/// The vault version this build writes: the header's layout, the
+/// encryption and the payload's shape together. A change to any of them
+/// is a new version, and devices sync only with the same one.
+pub const CURRENT_FORMAT_VERSION: u16 = 3;
+
+/// The first version with the binary header, whose layout and encryption
+/// version 3 keeps; version 3 added account groups to the payload.
+const BINARY_HEADER_VERSION: u16 = 2;
 
 /// The oldest format version this build still reads.
 pub const LEGACY_FORMAT_VERSION: u16 = 1;
@@ -55,7 +65,7 @@ pub const LEGACY_FORMAT_VERSION: u16 = 1;
 const VERSION_LEN: usize = size_of::<u16>();
 const KDF_PARAMS_LEN: usize = 3 * size_of::<u32>();
 
-/// Length of the version-2 header, which is also its associated data.
+/// Length of the binary header, which is also its associated data.
 pub const HEADER_LEN: usize = MAGIC.len() + VERSION_LEN + KDF_PARAMS_LEN + SALT_LEN + NONCE_LEN;
 
 /// CBOR major type 5 (map), in the top three bits of a header byte.
@@ -78,9 +88,15 @@ impl EnvelopeHeader {
   /// encrypted with.
   #[must_use]
   pub fn to_bytes(&self) -> Vec<u8> {
+    self.to_bytes_as(CURRENT_FORMAT_VERSION)
+  }
+
+  /// The header as `version` writes it: a vault read from an older
+  /// version was authenticated with that version's bytes.
+  fn to_bytes_as(self, version: u16) -> Vec<u8> {
     let mut out = Vec::with_capacity(HEADER_LEN);
     out.extend_from_slice(&MAGIC);
-    out.extend_from_slice(&CURRENT_FORMAT_VERSION.to_be_bytes());
+    out.extend_from_slice(&version.to_be_bytes());
     for cost in [
       self.kdf_params.m_cost_kib(),
       self.kdf_params.t_cost(),
@@ -141,13 +157,13 @@ impl VaultEnvelope {
     match body.first() {
       None => Err(VaultCoreError::Truncated),
       Some(byte) if byte >> 5 == CBOR_MAP_MAJOR_TYPE => Self::from_v1(body),
-      Some(_) => Self::from_v2(body),
+      Some(_) => Self::from_binary(body),
     }
   }
 
-  fn from_v2(mut fields: &[u8]) -> Result<Self, VaultCoreError> {
+  fn from_binary(mut fields: &[u8]) -> Result<Self, VaultCoreError> {
     let format_version = u16::from_be_bytes(take(&mut fields)?);
-    if format_version != CURRENT_FORMAT_VERSION {
+    if !(BINARY_HEADER_VERSION..=CURRENT_FORMAT_VERSION).contains(&format_version) {
       return Err(VaultCoreError::UnsupportedVersion {
         found: format_version,
       });
@@ -209,14 +225,14 @@ impl VaultEnvelope {
   }
 
   /// The associated data the ciphertext was encrypted with: the
-  /// serialized header for version 2 (whose fixed layout re-encodes to
-  /// exactly the bytes that were read), nothing for version 1.
+  /// serialized header from version 2 on (whose fixed layout re-encodes
+  /// to exactly the bytes that were read), nothing for version 1.
   #[must_use]
   pub fn associated_data(&self) -> Vec<u8> {
     if self.format_version == LEGACY_FORMAT_VERSION {
       Vec::new()
     } else {
-      self.header.to_bytes()
+      self.header.to_bytes_as(self.format_version)
     }
   }
 }
@@ -295,7 +311,7 @@ mod tests {
     assert_eq!(bytes.len(), HEADER_LEN);
     assert_eq!(HEADER_LEN, 58);
     assert_eq!(&bytes[..4], b"VLT1");
-    assert_eq!(&bytes[4..6], &[0, 2], "big-endian version 2");
+    assert_eq!(&bytes[4..6], &[0, 3], "big-endian version 3");
     assert_eq!(&bytes[6..10], &(19u32 * 1024).to_be_bytes());
     assert_eq!(&bytes[10..14], &2u32.to_be_bytes());
     assert_eq!(&bytes[14..18], &1u32.to_be_bytes());
@@ -304,7 +320,7 @@ mod tests {
   }
 
   #[test]
-  fn v2_round_trips_and_authenticates_exactly_the_bytes_on_disk() {
+  fn a_current_header_round_trips_and_authenticates_exactly_the_bytes_on_disk() {
     let header = sample_header();
     let file = header.encode(b"pretend ciphertext");
 
@@ -354,20 +370,22 @@ mod tests {
   #[test]
   fn rejects_future_format_version_before_parsing_the_rest() {
     let mut file = sample_header().encode(b"x");
-    file[4..6].copy_from_slice(&3u16.to_be_bytes());
+    file[4..6].copy_from_slice(&4u16.to_be_bytes());
     // A future version may use a different header: even a file too
-    // short for a version-2 header must report the version, not
+    // short for a binary header must report the version, not
     // truncation.
     file.truncate(MAGIC.len() + VERSION_LEN);
 
+    let error = VaultEnvelope::from_bytes(&file).unwrap_err();
     assert!(matches!(
-      VaultEnvelope::from_bytes(&file),
-      Err(VaultCoreError::UnsupportedVersion { found: 3 })
+      error,
+      VaultCoreError::UnsupportedVersion { found: 4 }
     ));
+    assert!(error.to_string().contains("update Arsu"), "{error}");
   }
 
   #[test]
-  fn rejects_out_of_bounds_kdf_params_in_a_v2_header() {
+  fn rejects_out_of_bounds_kdf_params_in_a_binary_header() {
     let mut file = sample_header().encode(b"x");
     file[10..14].copy_from_slice(&u32::MAX.to_be_bytes()); // t_cost
     assert!(matches!(

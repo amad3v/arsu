@@ -16,6 +16,7 @@ import type {
   DeviceCheck,
   DiagnosticReportPreview,
   EntrySummary,
+  Group,
   ImportSummary,
   ManualEntryInput,
   NearbyDevice,
@@ -151,6 +152,42 @@ export function exportEntryQrWithBiometric(entryId: string): Promise<string> {
   return invoke<string>('export_entry_qr_with_biometric', { entryId });
 }
 
+// ─── Groups ──────────────────────────────────────────────────────────────────
+
+export function listGroups(): Promise<Group[]> {
+  return invoke<Group[]>('list_groups');
+}
+
+/** Resolves to the new group's id. */
+export function createGroup(name: string): Promise<string> {
+  return invoke<string>('create_group', { name });
+}
+
+/** Resolves to the group's new id. */
+export function renameGroup(groupId: string, name: string): Promise<string> {
+  return invoke<string>('rename_group', { groupId, name });
+}
+
+/** Deletes a group; its accounts stay, ungrouped. */
+export function deleteGroup(groupId: string): Promise<void> {
+  return invoke('delete_group', { groupId });
+}
+
+/** Deletes a group and its accounts, for good. The backend checks the master password first. */
+export function deleteGroupAndEntries(groupId: string, masterPassword: string): Promise<void> {
+  return invoke('delete_group_and_entries', { groupId, masterPassword });
+}
+
+/** As deleteGroupAndEntries, with the fingerprint or face in place of the master password. */
+export function deleteGroupAndEntriesWithBiometric(groupId: string): Promise<void> {
+  return invoke('delete_group_and_entries_with_biometric', { groupId });
+}
+
+/** Moves accounts into a group, or out of any with null. */
+export function moveEntries(entryIds: readonly string[], groupId: string | null): Promise<void> {
+  return invoke('move_entries', { entryIds, groupId });
+}
+
 // ─── Import and export ───────────────────────────────────────────────────────
 
 /** Opens the native file dialog for an Aegis or 2FAS backup. Resolves to null if the user cancels. */
@@ -170,8 +207,8 @@ export function importFile(token: string, password: string | null): Promise<Impo
  * Asks where to save, then writes an encrypted Aegis backup. Resolves to
  * false if the user cancels the save dialog.
  */
-export function exportToAegisFile(password: string): Promise<boolean> {
-  return invoke<boolean>('export_to_aegis_file', { password });
+export function exportToAegisFile(password: string, withoutGroups: boolean): Promise<boolean> {
+  return invoke<boolean>('export_to_aegis_file', { password, withoutGroups });
 }
 
 /**

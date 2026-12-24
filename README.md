@@ -38,6 +38,7 @@ Named after Arsu, the god of the evening star worshipped at Palmyra, who protect
 - **Crash-safe saves** that never leave a half-written vault, plus the last three versions kept next to it, in case of a bad edit.
 - **Add accounts** by scanning their QR code with the camera (Android), from an `otpauth://` link, a screenshot of a QR code (paste it, drop it, or pick the file), or by hand.
 - **TOTP and HOTP**, SHA-1/256/512, 6–8 digits, with the next code shown before the current one expires.
+- **Groups**, if you want them, to sort your accounts under headings you can collapse. They are encrypted in the vault, and kept by sync and by encrypted backups.
 - **Quick to use from the keyboard:** type to search, arrows to choose, Enter to copy. Or double-click a row.
 - **Locks itself** after an idle time you choose (5 minutes by default, counting time the computer sleeps).
 - **Clears copied codes** from the clipboard after a delay you choose (20 seconds by default), unless you copied something else meanwhile, and asks clipboard managers not to keep them in their history. On Android, codes are marked sensitive, so the clipboard preview and keyboards don't show them.
@@ -88,6 +89,7 @@ Sync is optional: a single device needs none of it.
 
 ### What you need
 
+- **The same vault version** on both devices (**About → Details**): keep Arsu up to date on all of them. Otherwise nothing is merged, and Arsu says which one to update.
 - **Bluetooth LE** on both devices, and both vaults unlocked.
 - **On Linux:** BlueZ (the `bluez` package) with the Bluetooth service running (`systemctl enable --now bluetooth`). To wait for other devices, the adapter must be able to advertise, as nearly every built-in adapter and recent USB dongle can.
 - **On Android:** the **Nearby devices** permission (Android 12 and later), or location (Android 8 to 11, which tie Bluetooth scanning to it; Location must then be on to find a device). Arsu asks the first time it needs it. A phone whose Bluetooth can't advertise still finds and joins the others; it just can't be the one that waits.

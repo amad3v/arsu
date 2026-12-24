@@ -12,6 +12,10 @@ import type { ParentComponent } from 'solid-js';
  * from assistive technology, that one included, and this dialog, once
  * opened from inside it, would stay hidden in it.
  *
+ * It also puts the portals in the order the dialogs opened. Every backdrop and
+ * positioner has the same z-index, so that order alone stacks them, and a
+ * dialog's backdrop dims the one it opened over.
+ *
  * Goes inside `Dialog.Root`, around the backdrop and positioner.
  */
 export const DialogPortal: ParentComponent = (props) => {

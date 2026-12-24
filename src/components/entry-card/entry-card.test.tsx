@@ -17,6 +17,7 @@ const github: EntrySummary = {
   otpType: 'totp',
   digits: 6,
   period: 30,
+  groupId: null,
 };
 
 function entryCode(entry: EntrySummary, state: Partial<CodeState> = {}): EntryCode {
@@ -55,7 +56,14 @@ function mutableEntryCode(
 
 function renderCard(props: Partial<EntryCardProps> & Pick<EntryCardProps, 'code'>, now = 0) {
   const [clock, setClock] = createSignal(now);
-  const handlers = { onSelect: vi.fn(), onCopy: vi.fn(), onExport: vi.fn(), onDelete: vi.fn() };
+  const handlers = {
+    onSelect: vi.fn(),
+    onCopy: vi.fn(),
+    onExport: vi.fn(),
+    onMove: vi.fn(),
+    onLeave: null,
+    onDelete: vi.fn(),
+  };
   render(() => (
     <ul>
       <EntryCard

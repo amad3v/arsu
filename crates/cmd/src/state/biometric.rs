@@ -22,6 +22,7 @@ use uuid::Uuid;
 use super::{
   AppState,
   entries::{entry_qr, find_entry},
+  groups::require_group,
 };
 use crate::{
   biometric::{KeySealer, SealError, Sealed, UnsealFor},
@@ -166,6 +167,31 @@ impl AppState {
     entry_qr(&vault.payload, id)
   }
 
+  /// As [`Self::delete_group_and_entries`], with the fingerprint or face
+  /// in place of the master password.
+  ///
+  /// # Errors
+  ///
+  /// As [`Self::delete_group_and_entries`] and
+  /// [`Self::unlock_with_biometric`].
+  pub fn delete_group_and_entries_with_biometric(
+    &self,
+    id: &str,
+    sealer: &impl KeySealer,
+  ) -> Result<(), AppError> {
+    {
+      let mut session = self.session();
+      session.record_activity();
+      // Fail fast, before the prompt.
+      require_group(&session.unlocked()?.payload, id)?;
+    }
+    let key = self.unseal_vault_key(sealer, UnsealFor::DeleteAccounts)?;
+    match self.delete_group_and_entries_with_key(id, &key) {
+      Err(AppError::WrongPassword) => Err(self.drop_stale_slot(sealer)),
+      result => result,
+    }
+  }
+
   /// The vault key, unsealed by `sealer` once the user passes its
   /// biometric check. A sealed key that is gone or garbled is deleted.
   fn unseal_vault_key(
@@ -307,6 +333,14 @@ mod tests {
     result.unwrap_err().kind()
   }
 
+  /// Makes the slot seal some other key than the vault's.
+  fn seal_another_key(state: &AppState) {
+    let slot = state.biometric_slot_path();
+    let mut file: SlotFile = serde_json::from_slice(&fs::read(&slot).unwrap()).unwrap();
+    file.ciphertext = BASE64_STANDARD.encode([0x5a ^ 7; crypto::KEY_LEN]);
+    fs::write(&slot, serde_json::to_vec(&file).unwrap()).unwrap();
+  }
+
   #[test]
   fn a_fingerprint_unlocks_once_turned_on_with_the_password() {
     let fixture = Fixture::unlocked();
@@ -399,11 +433,7 @@ mod tests {
       .unwrap();
     state.lock_vault();
 
-    // The slot now seals some other key.
-    let slot = state.biometric_slot_path();
-    let mut file: SlotFile = serde_json::from_slice(&fs::read(&slot).unwrap()).unwrap();
-    file.ciphertext = BASE64_STANDARD.encode([0x5a ^ 7; crypto::KEY_LEN]);
-    fs::write(&slot, serde_json::to_vec(&file).unwrap()).unwrap();
+    seal_another_key(state);
 
     assert_eq!(
       kind(state.unlock_with_biometric(&sealer)),
@@ -492,11 +522,7 @@ mod tests {
       .enable_biometric_unlock(&secret(PASSWORD), &sealer)
       .unwrap();
 
-    // The slot now seals some other key.
-    let slot = state.biometric_slot_path();
-    let mut file: SlotFile = serde_json::from_slice(&fs::read(&slot).unwrap()).unwrap();
-    file.ciphertext = BASE64_STANDARD.encode([0x5a ^ 7; crypto::KEY_LEN]);
-    fs::write(&slot, serde_json::to_vec(&file).unwrap()).unwrap();
+    seal_another_key(state);
 
     assert_eq!(
       state
@@ -527,5 +553,56 @@ mod tests {
     )
     .unwrap();
     assert!(!stored.contains(&BASE64_STANDARD.encode(key.expose_for_sealing())));
+  }
+
+  #[test]
+  fn a_fingerprint_confirms_deleting_a_groups_accounts() {
+    let fixture = Fixture::unlocked();
+    let state = &fixture.state;
+    let sealer = FakeSealer::new();
+    fixture.add_account("alice");
+    let id = state.list_entries().unwrap()[0].id.parse().unwrap();
+    state.create_group("Work").unwrap();
+    state.move_entries(&[id], Some("work")).unwrap();
+    state
+      .enable_biometric_unlock(&secret(PASSWORD), &sealer)
+      .unwrap();
+
+    sealer.answer(Err(SealError::Cancelled));
+    assert_eq!(
+      kind(state.delete_group_and_entries_with_biometric("work", &sealer)),
+      AppErrorKind::BiometricCancelled
+    );
+    assert_eq!(fixture.labels(), ["alice"]);
+
+    state
+      .delete_group_and_entries_with_biometric("work", &sealer)
+      .unwrap();
+    assert!(fixture.labels().is_empty());
+  }
+
+  #[test]
+  fn a_stale_key_deletes_no_groups_accounts() {
+    let fixture = Fixture::unlocked();
+    let state = &fixture.state;
+    let sealer = FakeSealer::new();
+    fixture.add_account("alice");
+    let id = state.list_entries().unwrap()[0].id.parse().unwrap();
+    state.create_group("Work").unwrap();
+    state.move_entries(&[id], Some("work")).unwrap();
+    state
+      .enable_biometric_unlock(&secret(PASSWORD), &sealer)
+      .unwrap();
+    seal_another_key(state);
+
+    assert_eq!(
+      kind(state.delete_group_and_entries_with_biometric("work", &sealer)),
+      AppErrorKind::BiometricInvalidated
+    );
+    assert!(!state.biometric_enabled().unwrap());
+    let entries = state.list_entries().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].group_id.as_deref(), Some("work"));
+    assert_eq!(state.list_groups().unwrap().len(), 1);
   }
 }

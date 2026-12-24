@@ -20,3 +20,13 @@ class ResizeObserverStub {
 // Defined directly, not with vi.stubGlobal: tests that unstub their own globals
 // would remove it.
 globalThis.ResizeObserver = ResizeObserverStub;
+
+// jsdom has no Web Animations, which folding a group uses: each ends at once.
+Element.prototype.animate = () => {
+  const animation: Pick<Animation, 'cancel' | 'onfinish'> = { cancel: vi.fn(), onfinish: null };
+  queueMicrotask(() => {
+    const finished = new Event('finish') as AnimationPlaybackEvent;
+    animation.onfinish?.call(animation as Animation, finished);
+  });
+  return animation as Animation;
+};

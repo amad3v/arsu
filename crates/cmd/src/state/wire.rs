@@ -2,8 +2,13 @@
 //! against each other through channels.
 
 use tokio::sync::mpsc;
+use vault_sync::{
+  gatt::{GattLink, LinkOutput},
+  protocol::Snapshot,
+  session::Mode,
+};
 
-use super::{ChunkPeer, LiveRole, fixture::Fixture};
+use super::{ChunkPeer, LiveRole, fixture::Fixture, sync::local_snapshot};
 use crate::{dto::SyncSummary, error::AppError};
 
 /// One end of an in-memory Bluetooth link.
@@ -56,6 +61,30 @@ pub async fn side(
   mtu: usize,
 ) -> Result<SyncSummary, AppError> {
   fixture.state.run_live_session(role, &mut wire, mtu).await
+}
+
+/// Runs one side of a session as a release before vault version 3 does,
+/// up to the other side's snapshot, which such a release refuses there.
+/// Returns that snapshot; `None` if it never arrived.
+pub async fn older_side(fixture: &Fixture, mode: Mode, mut wire: Wire) -> Option<Snapshot> {
+  let identity = fixture.state.sync_identity().unwrap();
+  let mut snapshot = local_snapshot(
+    &fixture.state.session().unlocked().unwrap().payload,
+    &identity,
+  );
+  snapshot.protocol = 1;
+  let (mut link, mut outputs) = GattLink::new(mode, &identity, snapshot, wire.mtu).unwrap();
+  loop {
+    for output in outputs {
+      match output {
+        LinkOutput::Chunk(chunk) => wire.send_chunk(chunk).await.unwrap(),
+        LinkOutput::Received { snapshot, .. } => return Some(*snapshot),
+        LinkOutput::Finished | LinkOutput::Incompatible(_) => return None,
+      }
+    }
+    let (chunk, _) = wire.next_chunk().await?;
+    outputs = link.receive(&chunk).unwrap();
+  }
 }
 
 /// Pairs two devices over Bluetooth: `computer` invites, `phone` joins

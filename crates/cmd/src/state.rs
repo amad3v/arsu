@@ -13,6 +13,7 @@
 mod biometric;
 mod device;
 mod entries;
+mod groups;
 mod live;
 mod settings;
 mod sync;

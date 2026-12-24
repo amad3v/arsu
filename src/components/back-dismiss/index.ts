@@ -9,7 +9,9 @@
 // history entries a page adds by script, so Back through history could leave
 // the app from an open page.
 
-import { createEffect, onCleanup } from 'solid-js';
+import { createEffect, createMemo, onCleanup } from 'solid-js';
+
+import { toaster } from '@cpt/toaster';
 
 import type { Accessor } from 'solid-js';
 
@@ -27,11 +29,14 @@ interface Overlay {
 /** The open overlays, the one on top last. */
 const open: Overlay[] = [];
 
-/** Closes the overlay on top; false when none is open. */
+/**
+ * Closes the overlay on top; false when none is open. It stays on top until it
+ * has closed: a dialog with a check still running refuses, and the next Back
+ * must not close what is under it.
+ */
 function back(): boolean {
-  const top = open.pop();
-  if (top === undefined) return false;
-  top.close();
+  if (open.length === 0) return false;
+  open[open.length - 1].close();
   return true;
 }
 
@@ -46,7 +51,7 @@ export function registerOverlay(close: () => void): () => void {
 
   return () => {
     const index = open.indexOf(overlay);
-    // Already gone: Back closed it.
+    // A second release finds nothing to remove.
     if (index !== -1) open.splice(index, 1);
   };
 }
@@ -65,5 +70,25 @@ export function createBackDismiss(
     if (!isOpen()) return;
     const release = registerOverlay(() => close());
     onCleanup(release);
+  });
+}
+
+/**
+ * A sheet or full-screen page of the touch interface: Back closes it, and
+ * opening it dismisses the toasts on screen, which would cover it and take its
+ * taps. The user has moved on; a toast that comes while it is open stays.
+ * `enabled` is read once.
+ */
+export function createTouchOverlay(
+  isOpen: Accessor<boolean>,
+  close: () => void,
+  enabled: boolean,
+): void {
+  if (!enabled) return;
+  createBackDismiss(isOpen, close, enabled);
+  // A memo, so that only an opening counts, not every change of what it reads.
+  const opened = createMemo(isOpen);
+  createEffect(() => {
+    if (opened()) toaster.dismiss();
   });
 }

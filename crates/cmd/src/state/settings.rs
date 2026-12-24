@@ -107,6 +107,7 @@ mod tests {
         theme: Theme::System,
         auto_lock_minutes: 5,
         clipboard_clear_seconds: 20,
+        one_group_open: false,
       }
     );
 

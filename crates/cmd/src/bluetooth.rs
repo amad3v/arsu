@@ -266,8 +266,9 @@ pub(crate) async fn serve_sync(
 
 /// Waits for the device that read `invitation`, pairs with it, and reports
 /// the pairing. A device that connects and fails (one without the
-/// invitation, say) does not end the wait; the invitation expiring, at
-/// `expires_at` (Unix seconds), does.
+/// invitation, say) does not end the wait. What does: the invited device
+/// having another version of Arsu, which its user must hear here too, and
+/// the invitation expiring, at `expires_at` (Unix seconds).
 pub(crate) async fn serve_pairing(
   state: &AppState,
   peripheral: &mut impl Peripheral,
@@ -285,7 +286,11 @@ pub(crate) async fn serve_pairing(
         LiveRole::Invite(invitation.clone()),
       )
       .await;
-      if outcome.is_ok() || !serve_next(&outcome) {
+      let other_version = matches!(
+        &outcome,
+        Err(error) if error.kind() == AppErrorKind::UnsupportedSyncProtocol
+      );
+      if outcome.is_ok() || other_version || !serve_next(&outcome) {
         return outcome;
       }
     }

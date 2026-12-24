@@ -13,7 +13,7 @@ export interface SearchFieldProps {
   onFocusChange: (focused: boolean) => void;
   /** The id of the list the field filters. */
   controls: string;
-  /** The DOM id of the row the arrow keys are on, for aria-activedescendant. Null when the list is empty. */
+  /** The DOM id of the row the arrow keys are on, for aria-activedescendant. Null when no row is shown. */
   activeDescendant: string | null;
 }
 
@@ -41,11 +41,12 @@ export const SearchField: Component<SearchFieldProps> = (props) => (
       placeholder={'Search by issuer or account'}
       autocomplete={'off'}
       spellcheck={false}
-      // ARIA 1.2 combobox: the list below is always its popup (it never
-      // collapses), and aria-activedescendant tells assistive tech which row
-      // the arrow keys are on, since focus itself stays in this field.
+      // ARIA 1.2 combobox: the list below is its popup, expanded while any row
+      // is shown (none is with every group collapsed, or no match), and
+      // aria-activedescendant tells assistive tech which row the arrow keys
+      // are on, since focus itself stays in this field.
       role={'combobox'}
-      aria-expanded={'true'}
+      aria-expanded={props.activeDescendant !== null}
       aria-controls={props.controls}
       aria-activedescendant={props.activeDescendant ?? undefined}
       aria-describedby={HINT_ID}

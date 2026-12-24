@@ -39,6 +39,7 @@ fn snapshot(sender: &DeviceIdentity, count: u128) -> Snapshot {
       },
       icon: None,
       tags: Vec::new(),
+      group: None,
       notes: None,
       created_at: 1,
       updated_at: 1,
@@ -50,6 +51,7 @@ fn snapshot(sender: &DeviceIdentity, count: u128) -> Snapshot {
       vault_id: Uuid::from_u128(1),
       entries,
       tombstones: Vec::new(),
+      groups: vault_core::Groups::default(),
     },
     trusting(&[sender.public_key]),
   )
@@ -69,6 +71,19 @@ fn a_sync_file_is_read_by_its_recipient() {
   assert_eq!(read.sender, computer.public_key);
   assert_eq!(read.snapshot, sent);
   assert!(read.invitation.is_none());
+}
+
+#[test]
+fn a_sync_file_of_another_vault_version_is_refused() {
+  let (computer, phone) = (identity("Computer"), identity("Phone"));
+  let mut older = snapshot(&computer, 1);
+  older.protocol = 1;
+  let file = write_sync_file(&computer, phone.public_key, older).unwrap();
+
+  assert!(matches!(
+    read_file(&file, &phone, &trusting(&[computer.public_key]), &[]),
+    Err(FileError::Protocol(ProtocolError::UnsupportedProtocol(1)))
+  ));
 }
 
 #[test]

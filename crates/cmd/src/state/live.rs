@@ -18,7 +18,7 @@ use vault_sync::{
   identity,
   invitation::{self, Invitation},
   noise::PairingSecret,
-  protocol::Snapshot,
+  protocol::{ProtocolError, Snapshot},
   session::{Mode, SessionError},
 };
 
@@ -170,6 +170,12 @@ impl AppState {
               SessionError::UnexpectedMessage,
             )));
           }
+          // This device's snapshot came before it, and is sent by now.
+          LinkOutput::Incompatible(version) => {
+            return Err(AppError::Link(LinkError::Session(SessionError::Protocol(
+              ProtocolError::UnsupportedProtocol(version),
+            ))));
+          }
         }
       }
       let (chunk, _) = peer.next_chunk().await.ok_or(AppError::Disconnected)?;
@@ -254,12 +260,14 @@ impl AppState {
 mod tests {
   use std::fs;
 
+  use vault_sync::protocol::PROTOCOL_VERSION;
+
   use super::*;
   use crate::{
     error::AppErrorKind,
     state::{
       fixture::{Fixture, PASSWORD, secret},
-      wire::{pair, side, wires},
+      wire::{older_side, pair, side, wires},
     },
   };
 
@@ -356,6 +364,84 @@ mod tests {
 
     assert!(phone_summary.is_ok(), "{phone_summary:?}");
     assert_eq!(computer_summary.unwrap().added, 1);
+  }
+
+  /// Checks one session of `computer` with an older version of Arsu: the
+  /// computer's user is told, and its snapshot reached the older side,
+  /// which tells its own user by it.
+  fn assert_both_told(result: Result<SyncSummary, AppError>, reached: Option<Snapshot>) {
+    let error = result.unwrap_err();
+    assert_eq!(error.kind(), AppErrorKind::UnsupportedSyncProtocol);
+    assert!(
+      error.message().contains("update the other device"),
+      "{}",
+      error.message()
+    );
+    assert_eq!(
+      reached.map(|snapshot| snapshot.protocol),
+      Some(PROTOCOL_VERSION)
+    );
+  }
+
+  #[tokio::test]
+  async fn devices_of_different_versions_do_not_sync_and_both_are_told() {
+    let (computer, phone) = (Fixture::unlocked(), Fixture::unlocked());
+    pair(&computer, &phone).await;
+    computer.add_account("alice");
+    phone.add_account("carol");
+
+    for (role, initiator) in [
+      (LiveRole::SyncResponder, true),
+      (LiveRole::SyncInitiator, false),
+    ] {
+      let (older_end, computer_end) = wires(185);
+      let (reached, result) = tokio::join!(
+        older_side(&phone, Mode::Sync { initiator }, older_end),
+        side(&computer, role, computer_end, 185),
+      );
+
+      assert_both_told(result, reached);
+      assert_eq!(computer.labels(), ["alice"]);
+    }
+  }
+
+  #[tokio::test]
+  async fn devices_of_different_versions_do_not_pair_and_both_are_told() {
+    let (computer, phone) = (Fixture::unlocked(), Fixture::unlocked());
+    computer.add_account("alice");
+    phone.add_account("carol");
+    let (invitation, _) = computer.state.create_invitation().unwrap();
+    let secret = invitation.secret.clone();
+
+    let invites = (
+      LiveRole::Invite(invitation),
+      Mode::Join {
+        secret: secret.clone(),
+        inviter: None,
+      },
+    );
+    let joins = (
+      LiveRole::Join {
+        secret: secret.clone(),
+        inviter: None,
+      },
+      Mode::Invite { secret },
+    );
+    for (role, older) in [invites, joins] {
+      let (older_end, computer_end) = wires(185);
+      let (reached, result) = tokio::join!(
+        older_side(&phone, older, older_end),
+        side(&computer, role, computer_end, 185),
+      );
+
+      assert_both_told(result, reached);
+      assert_eq!(computer.labels(), ["alice"]);
+      assert_eq!(computer.other_devices(), 0);
+      // Still open, to pair once the other device is updated.
+      let session = computer.state.session();
+      let payload = &session.unlocked().unwrap().payload;
+      assert_eq!(payload.sync.invitations.len(), 1);
+    }
   }
 
   #[tokio::test]

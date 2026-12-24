@@ -1,7 +1,7 @@
 import { Dialog } from '@ark-ui/solid/dialog';
 import { For, Show } from 'solid-js';
 
-import { createBackDismiss } from '@cpt/back-dismiss';
+import { createTouchOverlay } from '@cpt/back-dismiss';
 import { DialogPortal } from '@cpt/modal/dialog-portal';
 import { isTouchUi } from '@cpt/touch-ui';
 
@@ -31,7 +31,7 @@ export interface SheetProps {
  * tap outside it or Android's Back button.
  */
 export const Sheet: ParentComponent<SheetProps> = (props) => {
-  createBackDismiss(
+  createTouchOverlay(
     () => props.open,
     () => props.onClose(),
     isTouchUi(),
@@ -50,7 +50,7 @@ export const Sheet: ParentComponent<SheetProps> = (props) => {
       unmountOnExit
     >
       <DialogPortal>
-        <Dialog.Backdrop class={'sheet-backdrop bg-black/50 inset-0 fixed z-40'} />
+        <Dialog.Backdrop class={'sheet-backdrop bg-black/50 inset-0 fixed z-50'} />
         <Dialog.Positioner class={'flex items-end inset-0 justify-center fixed z-50'}>
           <Dialog.Content
             class={
@@ -120,12 +120,12 @@ export const SheetAction: Component<SheetActionProps> = (props) => (
     onClick={() => props.onSelect()}
   >
     <i
-      class={`${props.icon} size-6`}
+      class={`${props.icon} shrink-0 size-6`}
       classList={{ 'text-text-muted': props.danger !== true }}
       aria-hidden={'true'}
     />
-    <span class={'py-2 text-left flex flex-1 flex-col'}>
-      <span>{props.label}</span>
+    <span class={'py-2 text-left flex flex-1 flex-col min-w-0'}>
+      <span class={'min-w-0 break-words'}>{props.label}</span>
       <Show when={props.description}>
         {(description) => <span class={'subtle'}>{description()}</span>}
       </Show>
@@ -157,7 +157,7 @@ export function SheetChoices<T extends string | number>(props: SheetChoicesProps
             }
             onClick={() => props.onChoose(value)}
           >
-            <span class={'text-left flex-1'}>{props.choiceLabel(value)}</span>
+            <span class={'text-left flex-1 min-w-0 break-words'}>{props.choiceLabel(value)}</span>
             <Show when={value === props.current}>
               <i class={'i-ph-check-bold text-primary size-5'} aria-hidden={'true'} />
             </Show>

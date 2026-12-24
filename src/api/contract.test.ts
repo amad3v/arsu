@@ -42,6 +42,9 @@ const everyKind: Record<AppErrorKind, true> = {
   InvalidClipboardClearSeconds: true,
   EntryNotFound: true,
   InvalidEntryId: true,
+  InvalidGroupName: true,
+  GroupAlreadyExists: true,
+  GroupNotFound: true,
   NotOtpauth: true,
   MissingLabel: true,
   LabelContainsColon: true,
@@ -179,6 +182,7 @@ describe('the TypeScript contract matches the Rust source', () => {
         theme: 'system',
         autoLockMinutes: Number(autoLock),
         clipboardClearSeconds: Number(clipboard),
+        oneGroupOpen: false,
       });
     });
   });

@@ -172,6 +172,8 @@ pub enum LinkOutput {
   },
   /// As [`Output::Finished`]: disconnect.
   Finished,
+  /// As [`Output::Incompatible`]: tell the user, disconnect.
+  Incompatible(u16),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -259,6 +261,7 @@ impl GattLink {
           translated.push(LinkOutput::Received { peer, snapshot });
         }
         Output::Finished => translated.push(LinkOutput::Finished),
+        Output::Incompatible(version) => translated.push(LinkOutput::Incompatible(version)),
       }
     }
     translated

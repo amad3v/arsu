@@ -22,11 +22,11 @@
 //! Aegis stores the GCM tag in its own hex field instead of appended to
 //! the ciphertext, so the AES-GCM calls here use detached tags.
 
-use std::ops::RangeInclusive;
+use std::{collections::HashMap, ops::RangeInclusive};
 
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use scrypt::{Params, scrypt};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -35,7 +35,7 @@ use qr::{
   DEFAULT_ALGORITHM, DEFAULT_DIGITS, OtpKind, OtpParams, ParsedAccount, QrError, algorithm_name,
   decode_secret, encode_secret, parse_algorithm,
 };
-use vault_core::{Entry, OtpConfig};
+use vault_core::{Entry, Groups, OtpConfig};
 
 use crate::{
   ImportOutcome, InteropError, KnownAccounts, check_size,
@@ -123,6 +123,10 @@ struct VaultContent<'content> {
   version: u32,
   #[serde(borrow)]
   entries: Vec<&'content RawValue>,
+  /// Raw, so that a bad list or group is dropped instead of failing the
+  /// file.
+  #[serde(borrow, default)]
+  groups: Option<&'content RawValue>,
 }
 
 /// The vault content, as [`export`] writes it.
@@ -130,8 +134,14 @@ struct VaultContent<'content> {
 struct ExportContent<'vault> {
   version: u32,
   entries: Vec<ExportEntry<'vault>>,
-  /// Aegis's entry groups; none are exported.
-  groups: Vec<serde_json::Value>,
+  groups: Vec<Group>,
+}
+
+/// An entry group.
+#[derive(Serialize, Deserialize)]
+struct Group {
+  uuid: String,
+  name: String,
 }
 
 /// One content entry, as read.
@@ -144,6 +154,22 @@ struct RawEntry {
   #[serde(default)]
   issuer: String,
   info: RawInfo,
+  /// The ids of its groups; Arsu keeps the first.
+  #[serde(default, deserialize_with = "lenient_ids")]
+  groups: Vec<String>,
+}
+
+/// Group ids of any other shape are left out, rather than a malformed
+/// entry: a group never costs an account.
+fn lenient_ids<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+  let raw = Box::<RawValue>::deserialize(deserializer)?;
+  let ids: Vec<&RawValue> = serde_json::from_str(raw.get()).unwrap_or_default();
+  Ok(
+    ids
+      .iter()
+      .filter_map(|id| serde_json::from_str(id.get()).ok())
+      .collect(),
+  )
 }
 
 #[derive(Deserialize)]
@@ -166,8 +192,8 @@ struct ExportEntry<'vault> {
   #[serde(skip_serializing_if = "Option::is_none")]
   note: Option<&'vault str>,
   info: ExportInfo,
-  /// The UUIDs of the Aegis groups the entry is in; none are exported.
-  groups: Vec<Uuid>,
+  /// The UUIDs of the groups the entry is in: at most one.
+  groups: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -242,7 +268,21 @@ fn import_content(content: &[u8], known: &KnownAccounts) -> Result<ImportOutcome
       found: content.version,
     });
   }
-  Ok(import_entries::<RawEntry>(&content.entries, known))
+  let listed: Vec<&RawValue> = content
+    .groups
+    .and_then(|raw| serde_json::from_str(raw.get()).ok())
+    .unwrap_or_default();
+  let groups: Vec<Group> = listed
+    .into_iter()
+    .filter_map(|raw| serde_json::from_str(raw.get()).ok())
+    .collect();
+  let names = groups
+    .iter()
+    .map(|group| (group.uuid.clone(), group.name.clone()))
+    .collect();
+  let mut outcome = import_entries::<RawEntry>(&content.entries, &names, known);
+  outcome.groups = groups.into_iter().map(|group| group.name).collect();
+  Ok(outcome)
 }
 
 /// Decodes and checks every password slot, so that trying them costs
@@ -276,7 +316,8 @@ fn unwrap_master_key(slots: &[PasswordSlot], password: &str) -> Result<Key, Inte
 ///
 /// Always encrypted: there is deliberately no plaintext export, so a file
 /// holding every seed never sits on disk unprotected. The password slot
-/// uses Aegis's own scrypt parameters.
+/// uses Aegis's own scrypt parameters. Accounts keep their group if it is
+/// in `groups`: pass none to leave the groups out.
 ///
 /// # Errors
 ///
@@ -286,12 +327,27 @@ fn unwrap_master_key(slots: &[PasswordSlot], password: &str) -> Result<Key, Inte
 /// written.
 pub fn export<'vault>(
   entries: impl IntoIterator<Item = &'vault Entry>,
+  groups: &Groups,
   password: &str,
 ) -> Result<Vec<u8>, InteropError> {
+  // Aegis knows a group by a UUID, which Arsu has no other use for.
+  let ids: HashMap<&str, String> = groups
+    .iter()
+    .map(|(key, _)| (key, Uuid::now_v7().to_string()))
+    .collect();
   let content = ExportContent {
     version: EXPORT_CONTENT_VERSION,
-    entries: entries.into_iter().map(ExportEntry::from).collect(),
-    groups: Vec::new(),
+    entries: entries
+      .into_iter()
+      .map(|entry| ExportEntry::new(entry, &ids))
+      .collect(),
+    groups: groups
+      .iter()
+      .map(|(key, name)| Group {
+        uuid: ids[key].clone(),
+        name: name.to_owned(),
+      })
+      .collect(),
   };
   let master_key = random_bytes()?;
   let slot = Slot::for_password(&master_key, password, ScryptCost::AEGIS)?;
@@ -511,6 +567,10 @@ impl SourceEntry for RawEntry {
     display_label(Some(&self.issuer), Some(&self.name))
   }
 
+  fn groups(&self) -> &[String] {
+    &self.groups
+  }
+
   fn into_account(self) -> Result<ParsedAccount, QrError> {
     let kind: OtpKind = self.kind.parse()?;
     let info = self.info;
@@ -531,8 +591,9 @@ impl SourceEntry for RawEntry {
   }
 }
 
-impl<'vault> From<&'vault Entry> for ExportEntry<'vault> {
-  fn from(entry: &'vault Entry) -> Self {
+impl<'vault> ExportEntry<'vault> {
+  /// `group_ids` are the exported groups' UUIDs, by key.
+  fn new(entry: &'vault Entry, group_ids: &HashMap<&str, String>) -> Self {
     let (kind, secret, algorithm, digits, period, counter) = match &entry.otp {
       OtpConfig::Totp {
         secret,
@@ -561,7 +622,13 @@ impl<'vault> From<&'vault Entry> for ExportEntry<'vault> {
         period,
         counter,
       },
-      groups: Vec::new(),
+      groups: entry
+        .group
+        .as_deref()
+        .and_then(|key| group_ids.get(key))
+        .cloned()
+        .into_iter()
+        .collect(),
     }
   }
 }
@@ -629,6 +696,7 @@ mod tests {
       otp,
       icon: None,
       tags: Vec::new(),
+      group: None,
       notes: Some("recovery codes in the safe".to_owned()),
       created_at: 0,
       updated_at: 0,
@@ -692,7 +760,10 @@ mod tests {
   fn sealed_vault(entries: &[Entry], slots: impl FnOnce(&Key) -> Vec<Slot>) -> Vec<u8> {
     let content = ExportContent {
       version: EXPORT_CONTENT_VERSION,
-      entries: entries.iter().map(ExportEntry::from).collect(),
+      entries: entries
+        .iter()
+        .map(|entry| ExportEntry::new(entry, &HashMap::new()))
+        .collect(),
       groups: Vec::new(),
     };
     let master_key = random_bytes().unwrap();
@@ -746,19 +817,19 @@ mod tests {
         },
       ),
     ];
-    let file_bytes = export(&entries, "correct horse battery staple").unwrap();
+    let file_bytes = export(&entries, &Groups::default(), "correct horse battery staple").unwrap();
 
     let outcome = import_fresh(&file_bytes, Some("correct horse battery staple")).unwrap();
     assert_eq!(outcome.imported.len(), 2);
     assert!(outcome.skipped.is_empty() && outcome.duplicates.is_empty());
-    assert_imports_as(&outcome.imported[0], &entries[0]);
-    assert_imports_as(&outcome.imported[1], &entries[1]);
+    assert_imports_as(&outcome.imported[0].account, &entries[0]);
+    assert_imports_as(&outcome.imported[1].account, &entries[1]);
   }
 
   #[test]
   fn export_writes_aegis_parameters_and_entry_identity() {
     let entries = [totp_entry()];
-    let file_bytes = export(&entries, "password").unwrap();
+    let file_bytes = export(&entries, &Groups::default(), "password").unwrap();
 
     let file: VaultFile<'_> = serde_json::from_slice(&file_bytes).unwrap();
     let slots = parse_password_slots(file.header.slots.as_deref().unwrap()).unwrap();
@@ -782,7 +853,7 @@ mod tests {
 
   #[test]
   fn import_with_wrong_password_is_rejected() {
-    let file_bytes = export(&[totp_entry()], "correct password").unwrap();
+    let file_bytes = export(&[totp_entry()], &Groups::default(), "correct password").unwrap();
     assert!(matches!(
       import_fresh(&file_bytes, Some("wrong password")),
       Err(InteropError::WrongPasswordOrCorrupted)
@@ -791,7 +862,7 @@ mod tests {
 
   #[test]
   fn import_encrypted_vault_without_password_is_an_error() {
-    let file_bytes = export(&[totp_entry()], "a password").unwrap();
+    let file_bytes = export(&[totp_entry()], &Groups::default(), "a password").unwrap();
     assert!(matches!(
       import_fresh(&file_bytes, None),
       Err(InteropError::PasswordRequired)
@@ -851,8 +922,11 @@ mod tests {
     ]));
 
     assert_eq!(outcome.imported.len(), 1);
-    assert_eq!(outcome.imported[0].issuer(), None);
-    assert_eq!(outcome.imported[0].account_label(), "no issuer field");
+    assert_eq!(outcome.imported[0].account.issuer(), None);
+    assert_eq!(
+      outcome.imported[0].account.account_label(),
+      "no issuer field"
+    );
 
     let skipped: Vec<&str> = outcome.skipped.iter().map(|s| s.label.as_str()).collect();
     assert_eq!(skipped, ["Too many digits", "entry 3"]);
@@ -873,7 +947,7 @@ mod tests {
 
     assert_eq!(outcome.imported.len(), 1, "{:?}", outcome.skipped);
     assert!(matches!(
-      outcome.imported[0].otp(),
+      outcome.imported[0].account.otp(),
       OtpConfig::Totp {
         algorithm: Algorithm::Sha256,
         ..
@@ -917,12 +991,12 @@ mod tests {
       },
     );
     let known: KnownAccounts = [&existing].into_iter().collect();
-    let file_bytes = export(&[existing, other.clone(), other], "pw").unwrap();
+    let file_bytes = export(&[existing, other.clone(), other], &Groups::default(), "pw").unwrap();
 
     let outcome = import(&file_bytes, Some("pw"), &known).unwrap();
 
     assert_eq!(outcome.imported.len(), 1);
-    assert_eq!(outcome.imported[0].account_label(), "bob");
+    assert_eq!(outcome.imported[0].account.account_label(), "bob");
     let duplicates: Vec<(&str, &SkipReason)> = outcome
       .duplicates
       .iter()
@@ -962,6 +1036,113 @@ mod tests {
     assert_eq!(outcome.skipped[0].label, "deeper");
   }
 
+  // ---- groups ----------------------------------------------------------
+
+  fn in_group(entry: Entry, key: &str) -> Entry {
+    Entry {
+      group: Some(key.to_owned()),
+      ..entry
+    }
+  }
+
+  fn hotp_entry() -> Entry {
+    entry(
+      None,
+      "bob",
+      OtpConfig::Hotp {
+        secret: b"12345678901234567890".to_vec().into(),
+        algorithm: Algorithm::Sha1,
+        digits: 6,
+        counter: 1,
+      },
+    )
+  }
+
+  #[test]
+  fn groups_round_trip_and_can_be_left_out() {
+    let mut groups = Groups::default();
+    groups.create("Work", 1).unwrap();
+    groups.create("Empty", 1).unwrap();
+    let entries = [in_group(totp_entry(), "work"), hotp_entry()];
+
+    let file = export(&entries, &groups, "password").unwrap();
+    let outcome = import_fresh(&file, Some("password")).unwrap();
+    assert_eq!(outcome.groups, ["Empty", "Work"]);
+    assert_eq!(outcome.imported[0].group.as_deref(), Some("Work"));
+    assert_eq!(outcome.imported[1].group, None);
+
+    let file = export(&entries, &Groups::default(), "password").unwrap();
+    let outcome = import_fresh(&file, Some("password")).unwrap();
+    assert!(outcome.groups.is_empty());
+    assert_eq!(outcome.imported[0].group, None);
+  }
+
+  #[test]
+  fn an_odd_group_never_costs_an_account() {
+    let entry = |name: &str, groups: Value| {
+      json!({
+        "type": "totp", "name": name, "issuer": "", "groups": groups,
+        "info": { "secret": "JBSWY3DPEHPK3PXP", "algo": "SHA1", "digits": 6, "period": 30 },
+      })
+    };
+    let file = json!({
+      "version": 1,
+      "header": { "slots": null, "params": null },
+      "db": {
+        "version": 3,
+        "entries": [
+          entry("first of two", json!(["a", "b"])),
+          entry("unknown", json!(["nope"])),
+          entry("unknown, then known", json!(["nope", "a"])),
+          entry("odd, then known", json!([7, "a"])),
+          entry("null", json!(null)),
+        ],
+        "groups": [{ "uuid": "a", "name": "A" }, { "uuid": "b", "name": "B" }, { "name": 7 }],
+      },
+    });
+
+    let outcome = import_fresh(&serde_json::to_vec(&file).unwrap(), None).unwrap();
+
+    assert!(outcome.skipped.is_empty());
+    let groups: Vec<_> = outcome
+      .imported
+      .iter()
+      .map(|i| i.group.as_deref())
+      .collect();
+    assert_eq!(groups, [Some("A"), None, Some("A"), Some("A"), None]);
+    assert_eq!(outcome.groups, ["A", "B"]);
+  }
+
+  #[test]
+  fn a_group_of_the_wrong_shape_is_no_group() {
+    for (groups, entry_groups) in [
+      (json!([]), json!("a")),
+      (json!([]), json!([7])),
+      (json!([]), json!({ "uuid": "a" })),
+      (json!(null), json!(["a"])),
+      (json!({ "uuid": "a" }), json!(["a"])),
+    ] {
+      let file = json!({
+        "version": 1,
+        "header": { "slots": null, "params": null },
+        "db": {
+          "version": 3,
+          "entries": [{
+            "type": "totp", "name": "alice", "groups": entry_groups,
+            "info": { "secret": "JBSWY3DPEHPK3PXP" },
+          }],
+          "groups": groups,
+        },
+      });
+
+      let outcome = import_fresh(&serde_json::to_vec(&file).unwrap(), None).unwrap();
+
+      assert_eq!(outcome.imported.len(), 1, "{file}");
+      assert_eq!(outcome.imported[0].group, None);
+      assert!(outcome.groups.is_empty());
+    }
+  }
+
   // ---- password slots ----------------------------------------------------
 
   #[test]
@@ -979,7 +1160,7 @@ mod tests {
 
     for password in ["main password", "backup password"] {
       let outcome = import_fresh(&file_bytes, Some(password)).unwrap();
-      assert_imports_as(&outcome.imported[0], &entries[0]);
+      assert_imports_as(&outcome.imported[0].account, &entries[0]);
     }
     assert!(matches!(
       import_fresh(&file_bytes, Some("neither")),
@@ -999,7 +1180,7 @@ mod tests {
     });
 
     let outcome = import_fresh(&file_bytes, Some("password")).unwrap();
-    assert_imports_as(&outcome.imported[0], &entries[0]);
+    assert_imports_as(&outcome.imported[0].account, &entries[0]);
   }
 
   #[test]

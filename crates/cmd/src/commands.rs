@@ -30,9 +30,9 @@ use crate::{
   diagnostics::{self, Diagnostics},
   dto::{
     AboutInfo, AppLink, BiometricStatus, CodeResponse, DeviceCheck, DiagnosticReportPreview,
-    EntrySummary, ImportSummary, ManualEntryInput, NearbyDevice, PickedFile, SecretString,
-    SecretText, Settings, SettingsUpdate, SyncInvitation, SyncOverview, SyncSummary, UiError,
-    parse_entry_id,
+    EntrySummary, GroupSummary, ImportSummary, ManualEntryInput, NearbyDevice, PickedFile,
+    SecretString, SecretText, Settings, SettingsUpdate, SyncInvitation, SyncOverview, SyncSummary,
+    UiError, parse_entry_id,
   },
   error::AppError,
   file_dialog::{FileDialog, FileType, Purpose},
@@ -408,6 +408,110 @@ pub async fn export_entry_qr_with_biometric(
   .await
 }
 
+// ---- groups ------------------------------------------------------------
+
+/// # Errors
+///
+/// `Locked`.
+#[tauri::command]
+pub async fn list_groups(app: AppHandle) -> Result<Vec<GroupSummary>, AppError> {
+  with_state(app, AppState::list_groups).await
+}
+
+/// Creates a group. Returns its id.
+///
+/// # Errors
+///
+/// `InvalidGroupName`, `GroupAlreadyExists`, `Locked`, `SystemClock`, or a
+/// vault-write kind.
+#[tauri::command]
+pub async fn create_group(app: AppHandle, name: String) -> Result<String, AppError> {
+  with_state(app, move |state| state.create_group(&name)).await
+}
+
+/// Renames a group. Returns its new id.
+///
+/// # Errors
+///
+/// `GroupNotFound`, or as [`create_group`].
+#[tauri::command]
+pub async fn rename_group(
+  app: AppHandle,
+  group_id: String,
+  name: String,
+) -> Result<String, AppError> {
+  with_state(app, move |state| state.rename_group(&group_id, &name)).await
+}
+
+/// Deletes a group; its accounts stay, ungrouped.
+///
+/// # Errors
+///
+/// `GroupNotFound`, `Locked`, `SystemClock`, or a vault-write kind.
+#[tauri::command]
+pub async fn delete_group(app: AppHandle, group_id: String) -> Result<(), AppError> {
+  with_state(app, move |state| state.delete_group(&group_id)).await
+}
+
+/// Deletes a group and its accounts, after re-checking the master password.
+///
+/// # Errors
+///
+/// `WrongPassword`, `KeyDerivation`, or as [`delete_group`].
+#[tauri::command]
+pub async fn delete_group_and_entries(
+  app: AppHandle,
+  group_id: String,
+  master_password: SecretString,
+) -> Result<(), AppError> {
+  with_state(app, move |state| {
+    state.delete_group_and_entries(&group_id, &master_password)
+  })
+  .await
+}
+
+/// Deletes a group and its accounts once the user passes the fingerprint
+/// or face check, in place of the master password.
+///
+/// # Errors
+///
+/// `BiometricNotEnabled`, `BiometricCancelled`, `BiometricLockout`,
+/// `BiometricInvalidated`, `BiometricUnavailable`, `BiometricFailed`,
+/// `FileRead`, or as [`delete_group`].
+#[tauri::command]
+pub async fn delete_group_and_entries_with_biometric(
+  app: AppHandle,
+  group_id: String,
+) -> Result<(), AppError> {
+  run_blocking(move || {
+    app
+      .state::<AppState>()
+      .delete_group_and_entries_with_biometric(&group_id, &PlatformSealer::new(&app))
+  })
+  .await
+}
+
+/// Moves accounts into a group, or out of any with no `group_id`.
+///
+/// # Errors
+///
+/// `InvalidEntryId`, `EntryNotFound`, or as [`delete_group`].
+#[tauri::command]
+pub async fn move_entries(
+  app: AppHandle,
+  entry_ids: Vec<String>,
+  group_id: Option<String>,
+) -> Result<(), AppError> {
+  with_state(app, move |state| {
+    let ids = entry_ids
+      .iter()
+      .map(|id| parse_entry_id(id))
+      .collect::<Result<Vec<_>, _>>()?;
+    state.move_entries(&ids, group_id.as_deref())
+  })
+  .await
+}
+
 // ---- import and export -------------------------------------------------
 
 /// The backups the import dialog offers: either app's, then each one's,
@@ -495,6 +599,7 @@ pub async fn import_file(
 pub async fn export_to_aegis_file(
   window: WebviewWindow,
   password: SecretString,
+  without_groups: bool,
 ) -> Result<bool, AppError> {
   run_blocking(move || {
     let state = window.state::<AppState>();
@@ -509,7 +614,7 @@ pub async fn export_to_aegis_file(
     let Some(file) = dialog.show(&window)? else {
       return Ok(false);
     };
-    state.export_to_aegis(&password, &file)?;
+    state.export_to_aegis(&password, without_groups, &file)?;
     Ok(true)
   })
   .await

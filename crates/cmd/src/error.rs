@@ -19,7 +19,7 @@ use interop::InteropError;
 use otp::OtpError;
 use qr::QrError;
 use storage::{InvalidSetting, StorageError};
-use vault_core::VaultCoreError;
+use vault_core::{GroupError, VaultCoreError};
 use vault_sync::{
   devices::DeviceSetError, file::FileError, gatt::LinkError, identity::IdentityError,
   invitation::InvitationError, protocol::ProtocolError, session::SessionError,
@@ -57,6 +57,9 @@ pub enum AppError {
   WeakPassword,
   #[error("the entry does not exist")]
   EntryNotFound,
+  /// A group cannot be created, renamed or found.
+  #[error(transparent)]
+  Group(#[from] GroupError),
   #[error("'{0}' is not a valid entry id")]
   InvalidEntryId(String),
   #[error("a code to copy must be 6 to 8 digits")]
@@ -208,6 +211,10 @@ pub enum AppErrorKind {
   // Entries.
   EntryNotFound,
   InvalidEntryId,
+  // Groups.
+  InvalidGroupName,
+  GroupAlreadyExists,
+  GroupNotFound,
   // Accounts being added (otpauth:// URIs, the manual form, imports).
   NotOtpauth,
   MissingLabel,
@@ -296,6 +303,10 @@ impl AppErrorKind {
   /// How bad a failure of this kind is, for the diagnostic log; `None` for an expected outcome, such
   /// as a wrong password or a mistyped field, which is not logged.
   #[must_use]
+  #[expect(
+    clippy::too_many_lines,
+    reason = "one flat table, a line for each kind"
+  )]
   pub const fn severity(self) -> Option<Severity> {
     use Severity::{Critical, Error, Warning};
     match self {
@@ -309,6 +320,9 @@ impl AppErrorKind {
       | Self::InvalidClipboardClearSeconds
       | Self::EntryNotFound
       | Self::InvalidEntryId
+      | Self::InvalidGroupName
+      | Self::GroupAlreadyExists
+      | Self::GroupNotFound
       | Self::NotOtpauth
       | Self::MissingLabel
       | Self::LabelContainsColon
@@ -425,6 +439,9 @@ impl AppError {
       Self::WeakPassword => AppErrorKind::WeakPassword,
       Self::EntryNotFound => AppErrorKind::EntryNotFound,
       Self::InvalidEntryId(_) => AppErrorKind::InvalidEntryId,
+      Self::Group(GroupError::InvalidName) => AppErrorKind::InvalidGroupName,
+      Self::Group(GroupError::AlreadyExists) => AppErrorKind::GroupAlreadyExists,
+      Self::Group(GroupError::NotFound) => AppErrorKind::GroupNotFound,
       Self::InvalidCode => AppErrorKind::InvalidCode,
       Self::Clipboard(_) => AppErrorKind::Clipboard,
       Self::NoPendingImport => AppErrorKind::NoPendingImport,

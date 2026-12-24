@@ -1,0 +1,13 @@
+.entry-group-caret {
+  transition: transform 150ms var(--ease-out-strong);
+}
+
+.entry-group-caret[data-state='open'] {
+  transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .entry-group-caret {
+    transition: none;
+  }
+}

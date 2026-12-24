@@ -1,4 +1,5 @@
 import { Menu } from '@ark-ui/solid/menu';
+import { Show } from 'solid-js';
 
 import { MenuPanel } from '@cpt/menu';
 
@@ -10,6 +11,9 @@ export interface EntryActionsProps {
   /** The DOM id for the trigger button, so a row dialog (Delete, Export) can return focus to it on close. */
   triggerId: string;
   onExport: () => void;
+  onMove: () => void;
+  /** Takes the entry out of its group; null when it has none. */
+  onLeave: (() => void) | null;
   onDelete: () => void;
 }
 
@@ -36,6 +40,18 @@ export const EntryActions: Component<EntryActionsProps> = (props) => (
         <i class={'i-ph-qr-code text-text-muted size-4'} aria-hidden={'true'} />
         {'Show QR code…'}
       </Menu.Item>
+      <Menu.Item value={'move'} class={'menu-item'} onSelect={() => props.onMove()}>
+        <i class={'i-ph-folder-simple text-text-muted size-4'} aria-hidden={'true'} />
+        {'Move to group…'}
+      </Menu.Item>
+      <Show when={props.onLeave}>
+        {(leave) => (
+          <Menu.Item value={'leave'} class={'menu-item'} onSelect={() => leave()()}>
+            <i class={'i-ph-folder-simple-minus text-text-muted size-4'} aria-hidden={'true'} />
+            {'Leave group'}
+          </Menu.Item>
+        )}
+      </Show>
       <Menu.Separator class={'menu-separator'} />
       <Menu.Item
         value={'delete'}

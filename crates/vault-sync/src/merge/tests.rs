@@ -4,7 +4,7 @@
 use otp::Algorithm;
 use proptest::prelude::*;
 use uuid::Uuid;
-use vault_core::{Entry, OtpConfig, Tombstone, VaultPayload};
+use vault_core::{Entry, Groups, OtpConfig, Tombstone, VaultPayload};
 
 use super::*;
 
@@ -27,6 +27,7 @@ fn totp(n: u128, label: &str, seed: &[u8]) -> Entry {
     },
     icon: None,
     tags: Vec::new(),
+    group: None,
     notes: None,
     created_at: 100,
     updated_at: 100,
@@ -64,6 +65,7 @@ fn replica(entries: Vec<Entry>, tombstones: Vec<Tombstone>) -> Replica {
     vault_id: id(1_000),
     entries,
     tombstones,
+    groups: Groups::default(),
   }
 }
 
@@ -336,6 +338,116 @@ fn accounts_that_differ_in_secret_are_both_kept() {
   assert_eq!(ids(&merge(&local, &remote).0), [id(1), id(2)]);
 }
 
+// ---- groups -----------------------------------------------------------------
+
+fn groups(names: &[&str], at: u64) -> Groups {
+  let mut groups = Groups::default();
+  for name in names {
+    groups.create(name, at).unwrap();
+  }
+  groups
+}
+
+fn grouped(entry: Entry, group: Option<&str>, updated_at: u64) -> Entry {
+  Entry {
+    group: group.map(str::to_owned),
+    updated_at,
+    ..entry
+  }
+}
+
+fn with_groups(entries: Vec<Entry>, groups: Groups) -> Replica {
+  Replica {
+    groups,
+    ..replica(entries, vec![])
+  }
+}
+
+#[test]
+fn the_latest_move_wins() {
+  let all = groups(&["Work", "Home"], 1);
+  let a = with_groups(
+    vec![grouped(totp(1, "a", b"a"), Some("work"), 200)],
+    all.clone(),
+  );
+  let b = with_groups(vec![grouped(totp(1, "a", b"a"), Some("home"), 300)], all);
+
+  assert_eq!(merge(&a, &b).0.entries[0].group.as_deref(), Some("home"));
+  assert_eq!(merge(&a, &b).0, merge(&b, &a).0);
+}
+
+#[test]
+fn an_account_moved_into_a_group_deleted_elsewhere_survives_ungrouped() {
+  let mut deleted = groups(&["Work"], 1);
+  deleted.delete("work", 250).unwrap();
+  let a = with_groups(vec![totp(1, "a", b"a")], deleted);
+  let b = with_groups(
+    vec![grouped(totp(1, "a", b"a"), Some("work"), 300)],
+    groups(&["Work"], 1),
+  );
+
+  let merged = merge(&a, &b).0;
+
+  assert_eq!(ids(&merged), [id(1)]);
+  assert_eq!(merged.entries[0].group, None);
+  assert!(!merged.groups.contains("work"));
+}
+
+#[test]
+fn a_duplicate_gives_its_group_to_an_ungrouped_survivor() {
+  let a = with_groups(vec![totp(1, "a", b"a")], Groups::default());
+  let b = with_groups(
+    vec![grouped(totp(2, "a", b"a"), Some("work"), 100)],
+    groups(&["Work"], 1),
+  );
+
+  let merged = merge(&a, &b).0;
+
+  assert_eq!(ids(&merged), [id(1)]);
+  assert_eq!(merged.entries[0].group.as_deref(), Some("work"));
+}
+
+#[test]
+fn between_moves_of_the_same_second_a_deleted_group_does_not_win() {
+  let mut deleted = groups(&["Home", "Work"], 1);
+  deleted.delete("work", 50).unwrap();
+  let a = with_groups(
+    vec![grouped(totp(1, "a", b"a"), Some("home"), 100)],
+    deleted,
+  );
+  let b = with_groups(
+    vec![grouped(totp(1, "a", b"a"), Some("work"), 100)],
+    groups(&["Work"], 1),
+  );
+
+  let merged = merge(&a, &b).0;
+
+  assert_eq!(merged.entries[0].group.as_deref(), Some("home"));
+  assert_eq!(merge(&merged, &b).0, merged);
+}
+
+#[test]
+fn a_group_taken_from_a_duplicate_is_kept_when_merging_again() {
+  // The survivor's own group is deleted on B, whose copy has another.
+  let a = with_groups(
+    vec![grouped(totp(1, "a", b"a"), Some("work"), 100)],
+    groups(&["Work"], 1),
+  );
+  let mut b_groups = groups(&["Home", "Work"], 1);
+  b_groups.delete("work", 50).unwrap();
+  let b = with_groups(
+    vec![grouped(totp(2, "a", b"a"), Some("home"), 100)],
+    b_groups,
+  );
+
+  let merged = merge(&a, &b).0;
+  assert_eq!(merged.entries[0].group.as_deref(), Some("home"));
+
+  // A stale "work" from the same second must not beat "home".
+  assert_eq!(merge(&merged, &a).0, merged);
+  assert_eq!(merge(&a, &merged).0, merged);
+}
+
 // ---- vault id ---------------------------------------------------------------
 
 #[test]
@@ -373,15 +485,19 @@ fn a_replica_reads_and_writes_the_payload() {
   let mut payload = VaultPayload::new();
   payload.entries.push(totp(1, "alice", b"a"));
   payload.tombstones.push(tombstone(2, 10));
+  payload.groups = groups(&["Work"], 1);
 
   let mut state = Replica::of(&payload);
   assert_eq!(state.vault_id, payload.vault_id);
   assert_eq!(ids(&state), [id(1)]);
   assert_eq!(state.tombstones, vec![tombstone(2, 10)]);
+  assert_eq!(state.groups, payload.groups);
 
   state.entries.push(totp(3, "bob", b"b"));
+  state.groups = groups(&["Home"], 2);
   state.store_in(&mut payload);
   assert_eq!(payload.entries.len(), 2);
+  assert!(payload.groups.contains("home"));
 }
 
 // ---- laws -------------------------------------------------------------------
@@ -391,11 +507,19 @@ fn a_replica_reads_and_writes_the_payload() {
 ///
 /// As in a real vault, an id always names the same account and scheme
 /// (Arsu cannot edit an entry's secret or scheme); what varies between
-/// versions of an id is its label (a rename), counter and timestamps.
+/// versions of an id is its label (a rename), group, counter and
+/// timestamps.
 /// Ids 0 and 3, 1 and 4, 2 and 5 are copies of the same account.
 fn arb_entry() -> impl Strategy<Value = Entry> {
-  (0..6u128, any::<bool>(), 0..4u64, 0..4u64, 0..3u64).prop_map(
-    |(n, renamed, count, updated_at, created_at)| {
+  (
+    0..6u128,
+    any::<bool>(),
+    0..4u64,
+    0..4u64,
+    0..3u64,
+    proptest::option::of(0..3usize),
+  )
+    .prop_map(|(n, renamed, count, updated_at, created_at, group)| {
       let entry = match n % 3 {
         0 => totp(n, "alice", b"a"),
         1 => totp(n, "bob", b"b"),
@@ -407,12 +531,23 @@ fn arb_entry() -> impl Strategy<Value = Entry> {
         } else {
           entry.account_label.clone()
         },
+        group: group.map(|g| format!("g{g}")),
         updated_at,
         created_at,
         ..entry
       }
-    },
-  )
+    })
+}
+
+fn arb_groups(changes: &[(usize, u64, bool)]) -> Groups {
+  let mut groups = Groups::default();
+  for (n, at, deleted) in changes {
+    // A group already there is left as it is.
+    if groups.create(&format!("g{n}"), *at).is_ok() && *deleted {
+      groups.delete(&format!("g{n}"), *at).unwrap();
+    }
+  }
+  groups
 }
 
 fn arb_replica() -> impl Strategy<Value = Replica> {
@@ -420,14 +555,16 @@ fn arb_replica() -> impl Strategy<Value = Replica> {
     0..4u128,
     proptest::collection::vec(arb_entry(), 0..5),
     proptest::collection::vec((0..6u128, 0..4u64), 0..3),
+    proptest::collection::vec((0..3usize, 0..4u64, any::<bool>()), 0..4),
   )
-    .prop_map(|(vault, entries, tombstones)| {
+    .prop_map(|(vault, entries, tombstones, changes)| {
       // A replica as a device holds it: one version per id, and no
       // live entry that is also a tombstone.
       let mut state = Replica {
         vault_id: id(vault),
         entries: Vec::new(),
         tombstones: Vec::new(),
+        groups: arb_groups(&changes),
       };
       for (n, deleted_at) in tombstones {
         if state.tombstones.iter().all(|t| t.id != id(n)) {
@@ -522,7 +659,8 @@ proptest! {
   /// No account is lost: after the join step, every live entry's account
   /// is still live once duplicates collapse — under its own id, or as the
   /// copy that survived. (A version superseded by a newer version of the
-  /// same id is not an account of its own.)
+  /// same id is not an account of its own.) Nor is any left in a group
+  /// that isn't there.
   #[test]
   fn merge_loses_no_account(a in arb_replica(), b in arb_replica()) {
     let merged = merge(&a, &b).0;
@@ -532,6 +670,12 @@ proptest! {
       prop_assert!(
         live.contains(&vault_core::AccountKey::from(entry)),
         "lost {:?}", entry.id
+      );
+    }
+    for entry in &merged.entries {
+      prop_assert!(
+        entry.group.as_ref().is_none_or(|group| merged.groups.contains(group)),
+        "{:?} is in a missing group", entry.id
       );
     }
   }

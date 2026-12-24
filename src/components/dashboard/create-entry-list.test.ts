@@ -10,7 +10,15 @@ import type { EntryList } from './create-entry-list';
 import type { EntrySummary } from '@app-types/api';
 
 function entry(id: string, issuer: string | null = null): EntrySummary {
-  return { id, issuer, accountLabel: `account-${id}`, otpType: 'totp', digits: 6, period: 30 };
+  return {
+    id,
+    issuer,
+    accountLabel: `account-${id}`,
+    otpType: 'totp',
+    digits: 6,
+    period: 30,
+    groupId: null,
+  };
 }
 
 /** Lets pending IPC promises settle. */
@@ -26,7 +34,7 @@ describe('createEntryList', () => {
   });
 
   it('loads the entries at once', async () => {
-    mockCommands({ list_entries: () => [entry('a'), entry('b')] });
+    mockCommands({ list_entries: () => [entry('a'), entry('b')], list_groups: () => [] });
     const { list, dispose } = mount();
     expect(list.state.status).toBe('loading');
 
@@ -36,12 +44,45 @@ describe('createEntryList', () => {
     dispose();
   });
 
+  it('loads the groups with the entries', async () => {
+    mockCommands({
+      list_entries: () => [entry('a')],
+      list_groups: () => [{ id: 'work', name: 'Work' }],
+    });
+
+    await createRoot(async (dispose) => {
+      const list = createEntryList({ onLocked: vi.fn() });
+      await vi.waitFor(() => expect(list.state.status).toBe('ready'));
+      expect(list.state.groups).toEqual([{ id: 'work', name: 'Work' }]);
+      dispose();
+    });
+  });
+
+  it('keeps the groups by name, as the user reads it, whatever their ids', async () => {
+    // As the backend lists them: by id.
+    const answer = ['Team 10', 'Team 2', 'Work', 'Écoles'].map((name) => ({
+      id: name.toLowerCase(),
+      name,
+    }));
+    mockCommands({ list_entries: () => [], list_groups: () => answer });
+    const { list, dispose } = mount();
+    await settle();
+
+    expect(list.state.groups.map((group) => group.name)).toEqual([
+      'Écoles',
+      'Team 2',
+      'Team 10',
+      'Work',
+    ]);
+    dispose();
+  });
+
   it('keeps each entry object across refreshes, so rows keep their state', async () => {
     const answers = [
       [entry('a'), entry('b')],
       [entry('a', 'Renamed'), entry('b'), entry('c')],
     ];
-    mockCommands({ list_entries: () => answers.shift() });
+    mockCommands({ list_entries: () => answers.shift(), list_groups: () => [] });
     const { list, dispose } = mount();
     await settle();
     const [a, b] = list.state.entries;
@@ -57,7 +98,7 @@ describe('createEntryList', () => {
   it('ignores an answer that arrives after a newer one', async () => {
     const slow = deferred<EntrySummary[]>();
     const answers: (() => unknown)[] = [() => [], () => slow.promise, () => [entry('new')]];
-    mockCommands({ list_entries: () => answers.shift()?.() });
+    mockCommands({ list_entries: () => answers.shift()?.(), list_groups: () => [] });
     const { list, dispose } = mount();
     await settle();
 
@@ -77,7 +118,7 @@ describe('createEntryList', () => {
       },
       () => [entry('a')],
     ];
-    mockCommands({ list_entries: () => answers.shift()?.() });
+    mockCommands({ list_entries: () => answers.shift()?.(), list_groups: () => [] });
     const { list, dispose } = mount();
     await settle();
     expect(list.state.status).toBe('failed');
@@ -99,7 +140,7 @@ describe('createEntryList', () => {
         throw appError('StorageIo', 'disk on fire');
       },
     ];
-    mockCommands({ list_entries: () => answers.shift()?.() });
+    mockCommands({ list_entries: () => answers.shift()?.(), list_groups: () => [] });
     const { list, dispose } = mount();
     await settle();
 
@@ -112,11 +153,38 @@ describe('createEntryList', () => {
     dispose();
   });
 
+  it('keeps the entries and the groups when only the groups fail to refresh', async () => {
+    const toast = vi.spyOn(toaster, 'create');
+    const entryAnswers = [[entry('a')], [entry('a'), entry('b')]];
+    const groupAnswers: (() => unknown)[] = [
+      () => [{ id: 'work', name: 'Work' }],
+      () => {
+        throw appError('StorageIo', 'disk on fire');
+      },
+    ];
+    mockCommands({
+      list_entries: () => entryAnswers.shift(),
+      list_groups: () => groupAnswers.shift()?.(),
+    });
+    const { list, dispose } = mount();
+    await settle();
+
+    await list.refresh();
+    expect(list.state.status).toBe('ready');
+    expect(list.state.entries.map((e) => e.id)).toEqual(['a']);
+    expect(list.state.groups).toEqual([{ id: 'work', name: 'Work' }]);
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'error', description: 'disk on fire' }),
+    );
+    dispose();
+  });
+
   it('hands a locked vault over to the caller', async () => {
     mockCommands({
       list_entries: () => {
         throw appError('Locked');
       },
+      list_groups: () => [],
     });
     const onLocked = vi.fn();
     const { dispose } = mount(onLocked);

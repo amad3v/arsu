@@ -24,6 +24,7 @@ fn entry(n: u128, label: &str) -> Entry {
     },
     icon: None,
     tags: Vec::new(),
+    group: None,
     notes: None,
     created_at: 1,
     updated_at: 1,
@@ -53,6 +54,7 @@ fn snapshot(identity: &DeviceIdentity, entries: Vec<Entry>, devices: DeviceSet) 
       vault_id: Uuid::from_u128(1),
       entries,
       tombstones: Vec::new(),
+      groups: vault_core::Groups::default(),
     },
     devices,
   )
@@ -65,6 +67,7 @@ struct Peer {
   outbox: Vec<u8>,
   received: Vec<(PublicKey, Snapshot)>,
   finished: bool,
+  incompatible: Option<u16>,
   error: Option<SessionError>,
 }
 
@@ -76,6 +79,7 @@ impl Peer {
       outbox: Vec::new(),
       received: Vec::new(),
       finished: false,
+      incompatible: None,
       error: None,
     };
     peer.take(Ok(outputs));
@@ -95,6 +99,7 @@ impl Peer {
               self.take(more);
             }
             Output::Finished => self.finished = true,
+            Output::Incompatible(version) => self.incompatible = Some(version),
           }
         }
       }
@@ -104,7 +109,8 @@ impl Peer {
 
   fn deliver(&mut self, bytes: &[u8], chunk: usize) {
     for piece in bytes.chunks(chunk) {
-      if self.error.is_some() {
+      // Over: the caller leaves the link, and delivers nothing more.
+      if self.error.is_some() || self.incompatible.is_some() {
         return;
       }
       let outputs = self.session.receive(piece);
@@ -179,6 +185,37 @@ fn a_session_survives_the_link_cutting_bytes_anywhere() {
     peripheral.received[0].1.entries, many,
     "spans many Noise messages"
   );
+}
+
+#[test]
+fn both_sides_learn_that_their_versions_differ_and_neither_merges() {
+  let (old, new) = (identity("Old"), identity("New"));
+  let both = trusting(&[old.public_key, new.public_key]);
+  // In one piece, the responder reads the initiator's snapshot in the
+  // same call that starts its own transport; in small ones, after it.
+  for chunk in [usize::MAX, 20] {
+    let mut older = snapshot(&old, vec![entry(1, "alice")], both.clone());
+    older.protocol = 1;
+    let mut central = Peer::start(Mode::Sync { initiator: true }, &old, older);
+    let mut peripheral = Peer::start(
+      Mode::Sync { initiator: false },
+      &new,
+      snapshot(&new, vec![entry(2, "bob")], both.clone()),
+    );
+    // The older side runs this build too, so it takes our version as its
+    // own: what matters is that our snapshot reaches it.
+    run(&mut central, &mut peripheral, chunk);
+
+    assert_eq!(peripheral.incompatible, Some(1));
+    assert!(peripheral.received.is_empty() && !peripheral.finished);
+    assert!(peripheral.error.is_none());
+    assert_eq!(
+      central.received.len(),
+      1,
+      "our snapshot, version and all, was sent"
+    );
+    assert!(!central.finished);
+  }
 }
 
 #[test]

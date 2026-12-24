@@ -48,5 +48,6 @@ export function applySettingsUpdate(
     theme: change.theme ?? settings.theme,
     autoLockMinutes: change.autoLockMinutes ?? settings.autoLockMinutes,
     clipboardClearSeconds: change.clipboardClearSeconds ?? settings.clipboardClearSeconds,
+    oneGroupOpen: change.oneGroupOpen ?? settings.oneGroupOpen,
   };
 }

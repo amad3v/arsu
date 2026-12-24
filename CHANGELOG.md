@@ -3,6 +3,62 @@
 Every notable change to Arsu, newest first. A release's notes are its
 section here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+Accounts can be sorted into groups. The vault's format changes for them:
+read **Vault version 3** below before updating.
+
+### Added
+
+- **Account groups.** Create, rename and delete them in **Settings →
+  Groups**; the list then shows the accounts under their groups' names,
+  each of which can be collapsed; **Open one group at a time** does it for
+  you. The accounts without a group follow as a plain list, and empty
+  groups come last. The top bar counts the groups next to the entries. An
+  account is in one group at most, and without groups the list looks as
+  before.
+  - **Move to group** and **Leave group** are in an account's ⋮ menu. On
+    Android, also swipe it to the right to choose a group, or to the left
+    to leave its own. Leaving a group can be undone.
+  - **Add accounts**, next to a group's name, moves several at once; on
+    Android it is a + button.
+  - Deleting a group keeps its accounts in your list, unless you ask to
+    delete them too, which takes your master password or biometrics.
+  - Groups are encrypted in the vault with the accounts, and sync keeps
+    them the same on your devices. Encrypted backups carry them, unless
+    you choose **Export without groups**, and importing an Aegis backup
+    brings its groups in.
+- **The vault version**, in **About → Details**, the copied details and
+  the diagnostic report: two devices need the same one to sync.
+
+### Changed
+
+- **Vault version 3.** Vaults of earlier versions open as before, with
+  no groups, and are upgraded the first time they are saved. From then
+  on, Arsu 1.2.4 and earlier refuse the vault and leave it untouched. To
+  be able to go back, export an encrypted backup before you update.
+- **Sync needs the same vault version on both devices**, so update Arsu
+  on all of them before you sync again. Otherwise nothing is merged, and
+  Arsu says which device to update; one that still has 1.2.4 may only say
+  that the other disconnected. Sync files and join files made before the
+  update must be made again.
+- Showing an HOTP code no longer counts as a change to the account: it
+  would have undone a move to a group made on another device. Sync still
+  keeps the highest counter.
+- **Android:** messages at the bottom of the screen no longer cover the +
+  button, and look like Android's own.
+
+### Fixed
+
+- **Android:** pressing Back twice while a dialog was busy, as when it
+  checks your password, closed what was under it. The dialog now stays on
+  top until it has closed.
+- **Android:** a button stayed highlighted after a tap, until you touched
+  something else.
+- **Bluetooth sync on Linux:** a device that disconnected right after
+  sending its last piece could have that piece ignored, which failed the
+  sync.
+
 ## [1.2.4] — 2026-12-07
 
 A maintenance release: dependencies with security advisories are

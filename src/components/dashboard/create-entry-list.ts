@@ -1,11 +1,13 @@
 import { batch, untrack } from 'solid-js';
 import { createStore, reconcile } from 'solid-js/store';
 
-import { listEntries } from '@api';
+import { listEntries, listGroups } from '@api';
 import { errorMessage, isAppError } from '@api/lib';
 import { toaster } from '@cpt/toaster';
 
-import type { EntrySummary } from '@app-types/api';
+import { collator } from './entry-search';
+
+import type { EntrySummary, Group } from '@app-types/api';
 
 export interface EntryListState {
   /** 'loading' only until the first answer; later refreshes keep the list on screen. */
@@ -16,6 +18,8 @@ export interface EntryListState {
    * (an HOTP code on screen, a TOTP code's schedule).
    */
   entries: EntrySummary[];
+  /** The account groups, by name. */
+  groups: Group[];
   /** Why the list couldn't be loaded, while `status` is 'failed'. */
   error: string | null;
 }
@@ -37,6 +41,7 @@ export function createEntryList(options: EntryListOptions): EntryList {
   const [state, setState] = createStore<EntryListState>({
     status: 'loading',
     entries: [],
+    groups: [],
     error: null,
   });
   // Only the latest refresh may write: an older answer arriving late is stale.
@@ -48,10 +53,12 @@ export function createEntryList(options: EntryListOptions): EntryList {
     if (status() === 'failed') setState({ status: 'loading', error: null });
 
     try {
-      const entries = await listEntries();
+      const [entries, groups] = await Promise.all([listEntries(), listGroups()]);
       if (request !== latest) return;
       batch(() => {
         setState('entries', reconcile(entries, { key: 'id' }));
+        const byName = [...groups].sort((a, b) => collator.compare(a.name, b.name));
+        setState('groups', reconcile(byName, { key: 'id' }));
         setState({ status: 'ready', error: null });
       });
     } catch (err) {

@@ -22,6 +22,14 @@
     opacity 200ms var(--ease-out-strong);
 }
 
+/*
+ * The phone's snackbar slides only as far as its margin above the + button,
+ * so that it doesn't cross the button on its way in or out.
+ */
+.snackbar {
+  translate: var(--x) min(var(--y), 1rem);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .toast {
     transition: opacity 200ms var(--ease-out-strong);

@@ -10,6 +10,7 @@
 mod account;
 pub mod cbor;
 mod envelope;
+mod groups;
 mod payload;
 mod secret;
 mod sync_state;
@@ -18,6 +19,7 @@ pub use account::AccountKey;
 pub use envelope::{
   CURRENT_FORMAT_VERSION, EnvelopeHeader, HEADER_LEN, LEGACY_FORMAT_VERSION, MAGIC, VaultEnvelope,
 };
+pub use groups::{GroupError, Groups};
 pub use payload::{Entry, OtpConfig, Tombstone, VaultPayload};
 pub use secret::SecretBytes;
 pub use sync_state::{
@@ -34,8 +36,8 @@ pub enum VaultCoreError {
   #[error("file is too short to be a valid vault envelope")]
   Truncated,
   #[error(
-    "unsupported vault format version {found} (this build reads versions \
-     {LEGACY_FORMAT_VERSION} to {CURRENT_FORMAT_VERSION})"
+    "this vault has version {found}, and this Arsu reads versions {LEGACY_FORMAT_VERSION} to \
+     {CURRENT_FORMAT_VERSION}: update Arsu to the latest version"
   )]
   UnsupportedVersion { found: u16 },
   /// Checked while parsing the header, *before* anything derives a key

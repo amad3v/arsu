@@ -14,4 +14,5 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = {
   theme: 'system',
   autoLockMinutes: 5,
   clipboardClearSeconds: 20,
+  oneGroupOpen: false,
 };

@@ -69,7 +69,7 @@ pub enum Error {
   /// The Keystore key is gone or was invalidated (a fingerprint or face
   /// was added or removed): what was sealed under it is lost for good.
   #[error(
-    "the biometric key no longer exists; it is invalidated when the phone's fingerprints or faces change"
+    "the biometric key no longer exists; it is invalidated when the phone's biometrics change"
   )]
   Invalidated,
   /// No strong biometric is set up, or the hardware cannot be used now.

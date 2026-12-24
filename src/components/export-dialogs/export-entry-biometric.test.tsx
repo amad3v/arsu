@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { appError, mockCommands } from '@cpt/testing/ipc';
 
-import { ExportEntryQrModal } from '.';
+import { ExportEntryQrModal, QR_VISIBLE_MS } from '.';
 
 import type { BiometricStatus, EntrySummary } from '@app-types/api';
 import type { CommandHandler } from '@cpt/testing/ipc';
@@ -26,6 +26,7 @@ const github: EntrySummary = {
   otpType: 'totp',
   digits: 6,
   period: 30,
+  groupId: null,
 };
 
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg"/>';
@@ -90,5 +91,31 @@ describe('ExportEntryQrModal with biometric unlock', () => {
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: 'Use password instead' })).toBeNull();
     });
+  });
+
+  it('keeps the chosen password once the QR code has hidden itself', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const calls = renderModal(ON);
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Use password instead' }));
+      fireEvent.input(await screen.findByLabelText('Master password', { selector: 'input' }), {
+        target: { value: 'master password' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Show QR code' }));
+      await vi.waitFor(() => {
+        expect(screen.getByRole('img')).toBeTruthy();
+      });
+      vi.advanceTimersByTime(QR_VISIBLE_MS);
+
+      const field = screen.getByLabelText<HTMLInputElement>('Master password', {
+        selector: 'input',
+      });
+      expect(field.value).toBe('');
+      expect(screen.queryByRole('button', { name: 'Use password instead' })).toBeNull();
+      expect(calls.filter((call) => call.cmd === 'biometric_status')).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

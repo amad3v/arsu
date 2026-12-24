@@ -7,20 +7,22 @@
 //! without staging the content — seeds included — in an intermediate
 //! buffer that would not be zeroized.
 //!
-//! Compatibility: the Noise prologue carries the protocol's major
-//! version, so incompatible peers fail during the handshake. Within a
-//! major version, fields may only be added, and unknown fields are
-//! ignored.
+//! Compatibility: both devices must have the same vault version. A
+//! snapshot of another version is refused, and nothing is merged.
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
-use vault_core::{DeviceSet, Entry, Tombstone, VaultCoreError, cbor};
+use vault_core::{
+  CURRENT_FORMAT_VERSION, DeviceSet, Entry, Groups, Tombstone, VaultCoreError, cbor,
+};
 use zeroize::Zeroizing;
 
 use crate::Replica;
 
-/// The protocol version this build speaks.
-pub const PROTOCOL_VERSION: u16 = 1;
+/// The version this build syncs: the vault's own, since a snapshot
+/// carries the vault's entries as they are. Releases before version 3
+/// send 1, and refuse any other.
+pub const PROTOCOL_VERSION: u16 = CURRENT_FORMAT_VERSION;
 
 /// Most tombstones a snapshot may carry.
 pub const MAX_TOMBSTONES: usize = 100_000;
@@ -29,7 +31,11 @@ pub const MAX_TOMBSTONES: usize = 100_000;
 pub enum ProtocolError {
   #[error("could not encode or decode a sync message")]
   Cbor(#[from] VaultCoreError),
-  #[error("the other device speaks sync protocol {0}, this one {PROTOCOL_VERSION}: update Arsu")]
+  #[error(
+    "the two devices have different versions of Arsu: update {} to the latest version, then \
+     sync again",
+    if *.0 > PROTOCOL_VERSION { "this device" } else { "the other device" }
+  )]
   UnsupportedProtocol(u16),
   #[error("the other device sent more than {MAX_TOMBSTONES} deleted entries")]
   TooManyTombstones,
@@ -45,6 +51,10 @@ pub struct Snapshot {
   pub vault_id: Uuid,
   pub entries: Vec<Entry>,
   pub tombstones: Vec<Tombstone>,
+  /// Missing from a version without groups, which is then refused by its
+  /// version rather than as garbage.
+  #[serde(default)]
+  pub groups: Groups,
   pub devices: DeviceSet,
 }
 
@@ -66,6 +76,7 @@ impl Snapshot {
       vault_id: replica.vault_id,
       entries: replica.entries,
       tombstones: replica.tombstones,
+      groups: replica.groups,
       devices,
     }
   }
@@ -78,6 +89,7 @@ impl Snapshot {
       vault_id: self.vault_id,
       entries: self.entries,
       tombstones: self.tombstones,
+      groups: self.groups,
     };
     (self.sender_name, replica, self.devices)
   }
@@ -89,6 +101,7 @@ impl Snapshot {
       vault_id: self.vault_id,
       entries: self.entries.clone(),
       tombstones: self.tombstones.clone(),
+      groups: self.groups.clone(),
     }
   }
 }

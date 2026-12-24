@@ -22,6 +22,7 @@ const github: EntrySummary = {
   otpType: 'totp',
   digits: 6,
   period: 30,
+  groupId: null,
 };
 
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg"/>';
@@ -194,7 +195,22 @@ describe('ExportVaultDialog', () => {
 
     const message = await screen.findByText(/^Backup saved\./);
     expect(document.activeElement).toBe(message);
-    expect(calls).toEqual([{ cmd: 'export_to_aegis_file', args: { password: strong } }]);
+    expect(calls).toEqual([
+      { cmd: 'export_to_aegis_file', args: { password: strong, withoutGroups: false } },
+    ]);
+  });
+
+  it('leaves the groups out when asked to', async () => {
+    const calls = await openDialog(() => true);
+
+    fillPasswords(strong, strong);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Export without groups' }));
+    fireEvent.click(saveButton());
+
+    await screen.findByText(/^Backup saved\./);
+    expect(calls).toEqual([
+      { cmd: 'export_to_aegis_file', args: { password: strong, withoutGroups: true } },
+    ]);
   });
 
   it('says nothing was saved when the save dialog is cancelled, and keeps the form', async () => {

@@ -1,13 +1,16 @@
 //! How two copies of a vault merge.
 //!
-//! [`merge`] is two steps:
+//! [`merge`] is three steps:
 //!
-//! 1. [`join`]: tombstones and entries are united,
+//! 1. [`ungroup_missing`]: on both sides, accounts leave the groups that
+//!    the merged groups no longer have.
+//! 2. [`join`]: tombstones, entries and groups are united,
 //!    deletions win, HOTP counters take their maximum, other fields come
-//!    from the most recently updated version, the smaller vault id wins.
+//!    from the most recently updated version (the account's group on its
+//!    own, see [`combine`]), the smaller vault id wins.
 //!    This step is a state-based CRDT — commutative, associative and
 //!    idempotent — so devices may sync in any order, any number of times.
-//! 2. [`collapse_duplicates`]: copies of one account added on
+//! 3. [`collapse_duplicates`]: copies of one account added on
 //!    different devices are reduced to one. It is a deterministic
 //!    function of the joined state, so merges stay commutative and
 //!    idempotent and devices still converge once all have synced.
@@ -21,11 +24,11 @@ use std::{
 };
 
 use uuid::Uuid;
-use vault_core::{AccountKey, Entry, OtpConfig, Tombstone, VaultPayload, cbor};
+use vault_core::{AccountKey, Entry, Groups, OtpConfig, Tombstone, VaultPayload, cbor};
 use zeroize::Zeroizing;
 
 /// The part of a vault that sync exchanges and merges: its id, its live
-/// entries and its tombstones.
+/// entries, its tombstones and its groups.
 ///
 /// A merged replica lists entries and tombstones by id. Ids are `UUIDv7`,
 /// which start with their creation time, so this is the order the
@@ -35,6 +38,7 @@ pub struct Replica {
   pub vault_id: Uuid,
   pub entries: Vec<Entry>,
   pub tombstones: Vec<Tombstone>,
+  pub groups: Groups,
 }
 
 /// What a merge changed, from the local device's point of view.
@@ -42,7 +46,8 @@ pub struct Replica {
 pub struct MergeSummary {
   /// Accounts that were not here and now are.
   pub added: usize,
-  /// Accounts that were here and changed (an HOTP counter moved on).
+  /// Accounts that were here and changed (an HOTP counter
+  /// moved on, or the account moved to another group).
   pub updated: usize,
   /// Accounts that were here and are now deleted.
   pub deleted: usize,
@@ -56,6 +61,7 @@ impl Replica {
       vault_id: payload.vault_id,
       entries: payload.entries.clone(),
       tombstones: payload.tombstones.clone(),
+      groups: payload.groups.clone(),
     }
   }
 
@@ -64,6 +70,7 @@ impl Replica {
     payload.vault_id = self.vault_id;
     payload.entries = self.entries;
     payload.tombstones = self.tombstones;
+    payload.groups = self.groups;
   }
 }
 
@@ -71,12 +78,31 @@ impl Replica {
 /// what changed compared with `local`.
 #[must_use]
 pub fn merge(local: &Replica, remote: &Replica) -> (Replica, MergeSummary) {
-  let merged = collapse_duplicates(join(local, remote));
+  let groups = local.groups.merge(&remote.groups);
+  let merged = collapse_duplicates(join(
+    &ungroup_missing(local, &groups),
+    &ungroup_missing(remote, &groups),
+  ));
   let summary = MergeSummary::between(local, &merged);
   (merged, summary)
 }
 
-/// The first step of [`merge`]: unites tombstones, entries and vault ids.
+/// The first step of [`merge`]: the replica, its accounts ungrouped where
+/// `groups`, the merged ones, lack their group. Before the join, so that
+/// between versions of the same second a deleted group never beats one
+/// that exists: ungrouping the winner afterwards would lose the latter,
+/// and merging again would not give the same state. And before duplicates
+/// collapse, so that a survivor only takes a group that exists.
+fn ungroup_missing(replica: &Replica, groups: &Groups) -> Replica {
+  let mut replica = replica.clone();
+  for entry in &mut replica.entries {
+    entry.group = entry.group.take().filter(|key| groups.contains(key));
+  }
+  replica
+}
+
+/// The second step of [`merge`]: unites tombstones, entries, groups and
+/// vault ids.
 pub(crate) fn join(a: &Replica, b: &Replica) -> Replica {
   let mut tombstones = BTreeMap::new();
   for tombstone in a.tombstones.iter().chain(&b.tombstones) {
@@ -102,14 +128,16 @@ pub(crate) fn join(a: &Replica, b: &Replica) -> Replica {
     vault_id: a.vault_id.min(b.vault_id),
     entries: entries.into_values().collect(),
     tombstones: tombstones.into_values().collect(),
+    groups: a.groups.merge(&b.groups),
   }
 }
 
-/// The second step of [`merge`]: of live entries that are the same account (see
-/// [`AccountKey`]), the one with the smallest id survives, with the
-/// group's highest HOTP counter; the others become tombstones naming it
-/// as their successor, dated by their own last update so that every
-/// device dates them alike.
+/// The third step of [`merge`]: of live entries that are the same account
+/// (see [`AccountKey`]), the one with the smallest id survives, with the
+/// highest HOTP counter among them and, if it has no group, the first
+/// found on the others; the others become tombstones naming it as their
+/// successor, dated by their own last update so that every device dates
+/// them alike.
 pub(crate) fn collapse_duplicates(replica: Replica) -> Replica {
   let mut survivors: HashMap<AccountKey, usize> = HashMap::new();
   let mut entries: Vec<Entry> = Vec::with_capacity(replica.entries.len());
@@ -125,6 +153,9 @@ pub(crate) fn collapse_duplicates(replica: Replica) -> Replica {
     if let Some(&survivor) = survivors.get(&key) {
       let survivor = &mut entries[survivor];
       raise_counter(survivor, hotp_counter(&entry));
+      if survivor.group.is_none() {
+        survivor.group.clone_from(&entry.group);
+      }
       add_tombstone(
         &mut tombstones,
         Tombstone {
@@ -144,6 +175,7 @@ pub(crate) fn collapse_duplicates(replica: Replica) -> Replica {
     vault_id: replica.vault_id,
     entries,
     tombstones: tombstones.into_values().collect(),
+    groups: replica.groups,
   }
 }
 
@@ -203,13 +235,20 @@ fn successor_of(
   None
 }
 
-/// Two versions of one entry, as one.
+/// Two versions of one entry, as one. The group follows the latest update
+/// on its own: between versions of the same second the greater key wins,
+/// whichever version gives the other fields.
 fn combine(a: &Entry, b: &Entry) -> Entry {
   let mut combined = match compare_versions(a, b) {
     Ordering::Less => b.clone(),
     Ordering::Equal | Ordering::Greater => a.clone(),
   };
   combined.created_at = a.created_at.min(b.created_at);
+  combined.group = match a.updated_at.cmp(&b.updated_at) {
+    Ordering::Less => b.group.clone(),
+    Ordering::Greater => a.group.clone(),
+    Ordering::Equal => a.group.clone().max(b.group.clone()),
+  };
   raise_counter(&mut combined, hotp_counter(a));
   raise_counter(&mut combined, hotp_counter(b));
   combined
@@ -217,7 +256,7 @@ fn combine(a: &Entry, b: &Entry) -> Entry {
 
 /// Which version's fields win: the later `updated_at`, then — so that
 /// every device picks the same one — the greater canonical encoding.
-/// The fields merged on their own (HOTP counter, `created_at`) are left
+/// The fields merged on their own (HOTP counter, `created_at`, group) are left
 /// out, so the comparison does not change once they are merged.
 fn compare_versions(a: &Entry, b: &Entry) -> Ordering {
   a.updated_at
@@ -230,6 +269,7 @@ fn compare_versions(a: &Entry, b: &Entry) -> Ordering {
 fn canonical_fields(entry: &Entry) -> Zeroizing<Vec<u8>> {
   let mut fields = entry.clone();
   fields.created_at = 0;
+  fields.group = None;
   if let OtpConfig::Hotp { counter, .. } = &mut fields.otp {
     *counter = 0;
   }

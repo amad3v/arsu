@@ -291,6 +291,10 @@ mod tests {
     assert_eq!(manifest["created"], "2026-10-11T14:03:22.114Z");
     assert_eq!(manifest["session"], "S");
     assert_eq!(manifest["environment"]["app"]["version"], "1.2.0");
+    assert_eq!(
+      manifest["environment"]["app"]["vault_version"],
+      vault_core::CURRENT_FORMAT_VERSION
+    );
     assert_eq!(manifest["app"]["vault"], "unlocked");
     assert_eq!(manifest["app"]["trusted_devices"], 3);
     assert_eq!(manifest["app"]["settings"]["theme"], "dark");

@@ -12,7 +12,12 @@ import appIcon from '../../assets/app-icon.svg';
 import type { AboutInfo, DiagnosticReportPreview, Settings } from '@app-types/api';
 import type { CommandCall } from '@cpt/testing/ipc';
 
-const settings: Settings = { theme: 'system', autoLockMinutes: 10, clipboardClearSeconds: 10 };
+const settings: Settings = {
+  theme: 'system',
+  autoLockMinutes: 10,
+  clipboardClearSeconds: 10,
+  oneGroupOpen: false,
+};
 
 const about: AboutInfo = {
   name: 'Arsu',
@@ -20,6 +25,7 @@ const about: AboutInfo = {
   tauriVersion: '2.11.6',
   webviewName: 'WebKitGTK',
   webviewVersion: null,
+  vaultVersion: 3,
   vaultPath: '/home/u/.local/share/arsu/vault',
   settingsPath: '/home/u/.config/arsu/settings.json',
 };
@@ -89,6 +95,7 @@ describe('AboutDialog', () => {
     expect(within(dialog).getByText(/Permission is hereby granted/)).toBeTruthy();
     expect(within(dialog).getByText('/home/u/.local/share/arsu/vault')).toBeTruthy();
     expect(within(dialog).getByText('unknown')).toBeTruthy(); // no WebKitGTK version
+    expect(within(dialog).getByText('Vault version').nextElementSibling?.textContent).toBe('3');
   });
 
   it('shows no paths when the backend gives none, as on Android', async () => {

@@ -9,7 +9,12 @@ import { SettingsMenu } from './settings-menu';
 import type { Settings } from '@app-types/api';
 import type { CommandCall } from '@cpt/testing/ipc';
 
-const saved: Settings = { theme: 'system', autoLockMinutes: 10, clipboardClearSeconds: 10 };
+const saved: Settings = {
+  theme: 'system',
+  autoLockMinutes: 10,
+  clipboardClearSeconds: 10,
+  oneGroupOpen: false,
+};
 
 let calls: CommandCall[];
 

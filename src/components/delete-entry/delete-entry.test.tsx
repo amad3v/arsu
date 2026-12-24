@@ -16,6 +16,7 @@ const github: EntrySummary = {
   otpType: 'totp',
   digits: 6,
   period: 30,
+  groupId: null,
 };
 const bank: EntrySummary = { ...github, id: 'id-2', issuer: null, accountLabel: 'bob@bank' };
 

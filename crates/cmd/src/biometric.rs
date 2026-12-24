@@ -33,7 +33,7 @@ pub enum SealError {
   Lockout,
   /// The sealing key is gone: the phone's fingerprints or faces changed.
   /// Whatever it sealed is lost.
-  #[error("biometric unlock was turned off because this phone's fingerprints or faces changed")]
+  #[error("biometric unlock was turned off because this phone's biometrics changed")]
   Invalidated,
   /// No strong biometric is set up, or this platform has none.
   #[error("biometric unlock is not available on this device")]
@@ -49,6 +49,8 @@ pub enum UnsealFor {
   Unlock,
   /// Showing an entry's secret, as a QR code, in the unlocked vault.
   ShowSecret,
+  /// Deleting a group with its accounts.
+  DeleteAccounts,
 }
 
 /// The platform's sealing: each call asks the user for their biometric.
@@ -129,7 +131,7 @@ mod android {
     fn seal(&self, secret: &[u8]) -> Result<Sealed, SealError> {
       let prompt = Prompt {
         title: "Turn on biometric unlock".to_owned(),
-        subtitle: "Confirm with your fingerprint or face".to_owned(),
+        subtitle: "Confirm with biometrics".to_owned(),
         cancel: "Cancel".to_owned(),
       };
       let sealed = self.0.biometric().seal(&prompt, secret)?;
@@ -143,12 +145,17 @@ mod android {
       let prompt = match purpose {
         UnsealFor::Unlock => Prompt {
           title: "Unlock Arsu".to_owned(),
-          subtitle: "Use your fingerprint or face".to_owned(),
+          subtitle: "Use biometrics".to_owned(),
           cancel: "Use password".to_owned(),
         },
         UnsealFor::ShowSecret => Prompt {
           title: "Show QR code".to_owned(),
-          subtitle: "Confirm with your fingerprint or face".to_owned(),
+          subtitle: "Confirm with biometrics".to_owned(),
+          cancel: "Use password".to_owned(),
+        },
+        UnsealFor::DeleteAccounts => Prompt {
+          title: "Delete group and accounts".to_owned(),
+          subtitle: "Confirm with biometrics".to_owned(),
           cancel: "Use password".to_owned(),
         },
       };

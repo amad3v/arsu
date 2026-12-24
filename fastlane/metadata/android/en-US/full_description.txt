@@ -5,7 +5,7 @@
 <li><b>Crash-safe saves</b> that never leave a half-written vault, plus the last three versions kept next to it, in case of a bad edit.</li>
 <li><b>Add accounts</b> by scanning their QR code with the camera, from an otpauth:// link, a picture of a QR code, or by hand.</li>
 <li><b>TOTP and HOTP</b>, SHA-1/256/512, 6–8 digits, with the next code shown before the current one expires.</li>
-<li><b>Fingerprint and face unlock</b> (strong biometrics), with a key kept in the phone's secure hardware that adding a fingerprint or face destroys.</li>
+<li><b>Biometric unlock</b> (strong biometrics only), with a key kept in the phone's secure hardware that adding new biometrics to the phone destroys.</li>
 <li><b>Locks itself</b> when the screen goes off, and after an idle time you choose.</li>
 <li><b>Clears copied codes</b> from the clipboard after a delay you choose. Codes are marked sensitive, so the clipboard preview and keyboards don't show them.</li>
 <li><b>Imports</b> Aegis and 2FAS backups, plain or encrypted, skipping accounts you already have. <b>Exports</b> an encrypted Aegis backup, or a single account as a QR code.</li>

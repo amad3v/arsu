@@ -300,6 +300,9 @@ impl GattServer {
   pub async fn next_chunk(&mut self) -> Option<(Vec<u8>, u16)> {
     loop {
       tokio::select! {
+        // What is queued comes first: a central that disconnects right
+        // after its last chunk must not lose it.
+        biased;
         event = self.events.recv() => {
           let Event::Chunk { chunk, mtu, from } = event?;
           if self.central.is_none() {

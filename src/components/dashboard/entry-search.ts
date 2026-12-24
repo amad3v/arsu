@@ -5,7 +5,8 @@ import { entryTitle } from '@cpt/entry-card/entry-names';
 
 import type { EntrySummary } from '@app-types/api';
 
-const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+/** Orders names as the user reads them: accents and case don't count, and 2 comes before 10. */
+export const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 
 /**
  * By issuer, then account. An entry without an issuer sorts by its account,

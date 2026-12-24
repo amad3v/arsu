@@ -34,11 +34,11 @@ export const BiometricSetting: Component = () => {
     setBusy(true);
     try {
       await disableBiometricUnlock();
-      toaster.create({ type: 'success', title: 'Fingerprint and face unlock is off' });
+      toaster.create({ type: 'success', title: 'Biometric unlock is off' });
     } catch (err) {
       toaster.create({
         type: 'error',
-        title: "Fingerprint and face unlock couldn't be turned off",
+        title: "Biometric unlock couldn't be turned off",
         description: errorMessage(err),
       });
     } finally {
@@ -65,7 +65,7 @@ export const BiometricSetting: Component = () => {
       >
         <i class={'i-ph-fingerprint text-text-muted size-5'} aria-hidden={'true'} />
         <span class={'flex flex-1 flex-col min-w-0'}>
-          <span>{'Unlock with fingerprint or face'}</span>
+          <span>{'Unlock with biometrics'}</span>
           <Show when={!status().available}>
             <span class={'text-xs text-text-muted'}>{unavailableReason(status())}</span>
           </Show>
@@ -78,7 +78,7 @@ export const BiometricSetting: Component = () => {
         onClose={() => setEnabling(false)}
         onEnabled={() => {
           setEnabling(false);
-          toaster.create({ type: 'success', title: 'Fingerprint and face unlock is on' });
+          toaster.create({ type: 'success', title: 'Biometric unlock is on' });
           void refresh();
         }}
       />
@@ -113,9 +113,9 @@ const EnableBiometricModal: Component<EnableBiometricModalProps> = (props) => {
   return (
     <Modal
       open={props.open}
-      title={'Unlock with fingerprint or face'}
+      title={'Unlock with biometrics'}
       description={
-        'Enter your master password to turn it on. Android then asks for your fingerprint or face.'
+        'Enter your master password to turn it on. Android then asks for your biometrics.'
       }
       onClose={() => props.onClose()}
       initialFocusEl={() => input() ?? null}
@@ -186,11 +186,11 @@ const EnableForm: Component<EnableFormProps> = (props) => {
         disabled={busy() || password() === ''}
         type={'submit'}
       >
-        {busy() ? 'Waiting for your fingerprint or face…' : 'Continue'}
+        {busy() ? 'Waiting for biometrics…' : 'Continue'}
       </button>
       <p class={'subtle'}>
         {
-          'Your master password keeps working, and is needed again if this phone’s fingerprints or faces change.'
+          'Your master password keeps working, and is needed again if this phone’s biometrics change.'
         }
       </p>
     </form>

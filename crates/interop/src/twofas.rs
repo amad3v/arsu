@@ -30,6 +30,8 @@
 //! data out of this app with an Aegis export or a per-entry QR code
 //! instead.
 
+use std::collections::HashMap;
+
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use pbkdf2::pbkdf2_hmac;
 use serde::{Deserialize, de};
@@ -120,9 +122,17 @@ pub fn import(
       let plaintext = EncryptedField::parse(encrypted)?.decrypt(password)?;
       let services: Vec<&RawValue> =
         serde_json::from_slice(&plaintext).map_err(InteropError::UnrecognizedFormat)?;
-      Ok(import_entries::<RawService>(&services, known))
+      Ok(import_entries::<RawService>(
+        &services,
+        &HashMap::new(),
+        known,
+      ))
     }
-    (None, Some(services)) => Ok(import_entries::<RawService>(services, known)),
+    (None, Some(services)) => Ok(import_entries::<RawService>(
+      services,
+      &HashMap::new(),
+      known,
+    )),
     (None, None) => Err(InteropError::UnrecognizedFormat(de::Error::missing_field(
       "services",
     ))),
@@ -291,7 +301,7 @@ mod tests {
   fn only_import(services: &Value) -> ParsedAccount {
     let mut outcome = import_plain(services);
     assert_eq!(outcome.imported.len(), 1, "skipped: {:?}", outcome.skipped);
-    outcome.imported.remove(0)
+    outcome.imported.remove(0).account
   }
 
   // ---- encryption --------------------------------------------------------
@@ -339,7 +349,7 @@ mod tests {
 
     let outcome = import_fresh(&file, Some("hunter2")).unwrap();
     assert_eq!(outcome.imported.len(), 1);
-    assert_eq!(outcome.imported[0].account_label(), "octocat");
+    assert_eq!(outcome.imported[0].account.account_label(), "octocat");
 
     assert!(matches!(
       import_fresh(&file, Some("hunter3")),

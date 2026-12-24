@@ -218,6 +218,8 @@ const AboutContent: Component = () => {
                       <dd>{about().tauriVersion}</dd>
                       <dt class={'text-text-muted'}>{about().webviewName}</dt>
                       <dd>{about().webviewVersion ?? 'unknown'}</dd>
+                      <dt class={'text-text-muted'}>{'Vault version'}</dt>
+                      <dd>{about().vaultVersion}</dd>
                       <Show when={about().vaultPath}>
                         {(path) => (
                           <>

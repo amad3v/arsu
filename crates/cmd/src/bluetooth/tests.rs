@@ -1,5 +1,7 @@
 use std::{collections::VecDeque, sync::Mutex};
 
+use vault_sync::session::Mode;
+
 use super::*;
 use crate::{
   dto::SyncSummary,
@@ -7,7 +9,7 @@ use crate::{
   state::{
     LiveRole,
     fixture::{Fixture, secret},
-    wire::{Wire, pair, side, wires},
+    wire::{Wire, older_side, pair, side, wires},
   },
 };
 
@@ -400,6 +402,43 @@ async fn a_device_that_fails_does_not_end_the_wait_for_the_invited_one() {
   assert!(joined.unwrap().paired);
   assert_eq!(reports.kinds(), [Ok(true)], "only the pairing is reported");
   assert_eq!(peripheral.advertised, [Advertising::Pairing(token); 2]);
+}
+
+#[tokio::test]
+async fn an_invited_device_of_another_version_ends_the_wait_and_is_reported() {
+  let (waiting, joining) = (Fixture::unlocked(), Fixture::unlocked());
+  let (invitation, expires_at) = waiting.state.create_invitation().unwrap();
+  let mode = Mode::Join {
+    secret: invitation.secret.clone(),
+    inviter: None,
+  };
+  let (older_end, first) = wires(185);
+  // Still advertising after it, the device would wait on this one.
+  let (_unused, second) = wires(185);
+  let mut peripheral = FakePeripheral::new([first, second]);
+  let reports = Reports::default();
+
+  let serving = serve_pairing(
+    &waiting.state,
+    &mut peripheral,
+    invitation,
+    expires_at,
+    |report| {
+      reports.push(report);
+    },
+  );
+  let (served, reached) = tokio::join!(
+    tokio::time::timeout(Duration::from_secs(5), serving),
+    older_side(&joining, mode, older_end),
+  );
+
+  assert!(served.is_ok(), "the wait ended");
+  assert!(reached.is_some());
+  assert_eq!(
+    reports.kinds(),
+    [Err(AppErrorKind::UnsupportedSyncProtocol)]
+  );
+  assert_eq!(waiting.other_devices(), 0);
 }
 
 #[tokio::test(start_paused = true)]

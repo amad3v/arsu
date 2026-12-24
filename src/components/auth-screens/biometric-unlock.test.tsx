@@ -46,7 +46,7 @@ describe('UnlockScreen with biometric unlock', () => {
     const onDone = vi.fn();
     render(() => <UnlockScreen onDone={onDone} />);
 
-    expect(await screen.findByText('Waiting for your fingerprint or face…')).toBeTruthy();
+    expect(await screen.findByText('Waiting for biometrics…')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Use password instead' }));
     fireEvent.input(passwordInput(), { target: { value: 'hunter2' } });
     const unlock = screen.getByRole('button', { name: 'Unlock' });
@@ -73,7 +73,7 @@ describe('UnlockScreen with biometric unlock', () => {
     render(() => <UnlockScreen onDone={onDone} />);
 
     const fingerprint = await screen.findByRole('button', {
-      name: 'Unlock with your fingerprint or face',
+      name: 'Unlock with biometrics',
     });
     expect(fingerprint).toBeTruthy();
     expect(screen.queryByLabelText('Master password', { selector: 'input' })).toBeNull();
@@ -92,7 +92,7 @@ describe('UnlockScreen with biometric unlock', () => {
     });
     render(() => <UnlockScreen onDone={() => undefined} />);
 
-    expect(await screen.findByText(/fingerprints or faces changed/)).toBeTruthy();
+    expect(await screen.findByText(/because this phone’s biometrics changed/)).toBeTruthy();
     expect(passwordInput()).toBeTruthy();
   });
 

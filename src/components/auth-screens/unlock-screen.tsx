@@ -72,7 +72,7 @@ export const UnlockScreen: Component<UnlockScreenProps> = (props) => {
       } else if (isAppError(err, 'BiometricInvalidated')) {
         setBiometrics(await readBiometricStatus());
         setNotice(
-          'Fingerprint and face unlock was turned off, because this phone’s fingerprints or faces changed. Unlock with your password, then turn it on again in Settings.',
+          'Biometric unlock was turned off, because this phone’s biometrics changed. Unlock with your password, then turn it on again in Settings.',
         );
         choosePassword();
       } else if (isAppError(err, 'BiometricLockout')) {
@@ -160,9 +160,7 @@ export const UnlockScreen: Component<UnlockScreenProps> = (props) => {
         root = element;
       }}
       title={'Unlock vault'}
-      subtitle={
-        showPassword() ? 'Enter your master password.' : 'Use your fingerprint or face to unlock.'
-      }
+      subtitle={showPassword() ? 'Enter your master password.' : 'Use biometrics to unlock.'}
     >
       <Show when={notice()}>
         {(message) => (
@@ -181,15 +179,13 @@ export const UnlockScreen: Component<UnlockScreenProps> = (props) => {
               class={
                 'text-primary pressable border border-border rounded-full bg-bg-card flex size-24 shadow-sm items-center justify-center active:bg-bg-pressed'
               }
-              aria-label={'Unlock with your fingerprint or face'}
+              aria-label={'Unlock with biometrics'}
               aria-disabled={waiting() ? 'true' : undefined}
               onClick={() => void tryBiometric()}
             >
               <i class={'i-ph-fingerprint size-12'} aria-hidden={'true'} />
             </button>
-            <p class={'subtle'}>
-              {waiting() ? 'Waiting for your fingerprint or face…' : 'Tap to unlock'}
-            </p>
+            <p class={'subtle'}>{waiting() ? 'Waiting for biometrics…' : 'Tap to unlock'}</p>
             <Show when={error()}>
               {(message) => (
                 <p class={'error w-full'} role={'alert'}>
@@ -259,7 +255,7 @@ export const UnlockScreen: Component<UnlockScreenProps> = (props) => {
               }}
             >
               <i class={'i-ph-fingerprint size-5'} aria-hidden={'true'} />
-              {'Use fingerprint or face'}
+              {'Use biometrics'}
             </button>
           </Show>
         </form>

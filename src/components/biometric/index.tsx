@@ -147,12 +147,12 @@ export function createBiometricOffer(): BiometricOffer {
               <i class={'i-ph-fingerprint size-8'} aria-hidden={'true'} />
             </span>
             <p class={'text-base'}>
-              {'Use your fingerprint or face to unlock, instead of typing your master password.'}
+              {'Use biometrics to unlock, instead of typing your master password.'}
             </p>
           </div>
           <p class={'subtle'}>
             {
-              'Your password still works, and is still needed if the phone’s fingerprints or faces change. You can turn this off in Settings.'
+              'Your password still works, and is still needed if this phone’s biometrics change. You can turn this off in Settings.'
             }
           </p>
           <Show when={error()}>
@@ -168,7 +168,7 @@ export function createBiometricOffer(): BiometricOffer {
             disabled={busy()}
             onClick={() => void turnOn()}
           >
-            {busy() ? 'Waiting for your fingerprint…' : 'Turn on'}
+            {busy() ? 'Waiting for biometrics…' : 'Turn on'}
           </button>
           <button
             type={'button'}

@@ -17,6 +17,7 @@ const totp: EntrySummary = {
   otpType: 'totp',
   digits: 6,
   period: 45,
+  groupId: null,
 };
 
 const hotp: EntrySummary = { ...totp, id: 'hotp-id', otpType: 'hotp', period: null };

@@ -1,5 +1,6 @@
 //! Reading, adding and removing vault entries, and generating codes.
 
+use crypto::MasterKey;
 use otp::{OtpError, Totp};
 use qr::{ParsedAccount, build_otpauth_uri, encode_qr_svg, parse_manual_entry, parse_otpauth_uri};
 use storage::VaultStorage;
@@ -76,8 +77,9 @@ impl AppState {
         };
         session.commit(&storage, VaultStorage::save_without_rotation, |payload| {
           let entry = find_entry_mut(payload, id)?;
+          // Not `updated_at`: merging takes the highest counter anyway, and
+          // a use must not undo an edit made on another device.
           entry.otp = advanced;
-          entry.updated_at = unix_time;
           Ok(())
         })?;
         Ok(CodeResponse::hotp(code))
@@ -141,6 +143,28 @@ impl AppState {
     })
   }
 
+  /// The key `master_password` gives for this vault, to compare with the
+  /// vault's own. `check` runs first, to fail before the slow key
+  /// derivation, during which no lock is held.
+  pub(super) fn password_key(
+    &self,
+    master_password: &SecretString,
+    check: impl FnOnce(&VaultPayload) -> Result<(), AppError>,
+  ) -> Result<MasterKey, AppError> {
+    let (salt, kdf_params) = {
+      let mut session = self.session();
+      session.record_activity();
+      let vault = session.unlocked()?;
+      check(&vault.payload)?;
+      (vault.salt(), vault.kdf_params())
+    };
+    Ok(crypto::derive_key(
+      master_password.expose().as_bytes(),
+      &salt,
+      &kdf_params,
+    )?)
+  }
+
   /// Renders one entry as a QR code (SVG), to move it to another app.
   ///
   /// The QR code encodes the entry's secret, so this is gated on the
@@ -161,17 +185,9 @@ impl AppState {
     id: Uuid,
     master_password: &SecretString,
   ) -> Result<SecretText, AppError> {
-    let (salt, kdf_params) = {
-      let mut session = self.session();
-      session.record_activity();
-      let vault = session.unlocked()?;
-      // Fail fast, before the slow key derivation.
-      find_entry(&vault.payload, id)?;
-      (vault.salt(), vault.kdf_params())
-    };
-
-    let candidate = crypto::derive_key(master_password.expose().as_bytes(), &salt, &kdf_params)?;
-
+    let candidate = self.password_key(master_password, |payload| {
+      find_entry(payload, id).map(|_| ())
+    })?;
     let session = self.session();
     let vault = session.unlocked()?;
     if !vault.key_matches(&candidate) {
@@ -200,6 +216,7 @@ pub(super) fn new_entry(account: ParsedAccount, now: u64) -> Entry {
     otp,
     icon: None,
     tags: Vec::new(),
+    group: None,
     notes: None,
     created_at: now,
     updated_at: now,
@@ -210,7 +227,7 @@ pub(super) fn find_entry(payload: &VaultPayload, id: Uuid) -> Result<&Entry, App
   payload.entry(id).ok_or(AppError::EntryNotFound)
 }
 
-fn find_entry_mut(payload: &mut VaultPayload, id: Uuid) -> Result<&mut Entry, AppError> {
+pub(super) fn find_entry_mut(payload: &mut VaultPayload, id: Uuid) -> Result<&mut Entry, AppError> {
   payload.entry_mut(id).ok_or(AppError::EntryNotFound)
 }
 

@@ -42,6 +42,23 @@ describe('registerOverlay', () => {
     expect(pressBack()).toBe(false);
   });
 
+  it('keeps an overlay that refused to close on top', () => {
+    const closeUnder = vi.fn();
+    // A dialog with a check still running ignores the close.
+    const closeBusy = vi.fn();
+    const releaseUnder = registerOverlay(closeUnder);
+    const releaseBusy = registerOverlay(closeBusy);
+
+    expect(pressBack()).toBe(true);
+    expect(pressBack()).toBe(true);
+    expect(closeBusy).toHaveBeenCalledTimes(2);
+    expect(closeUnder).not.toHaveBeenCalled();
+
+    releaseBusy();
+    releaseUnder();
+    expect(pressBack()).toBe(false);
+  });
+
   it('leaves the history alone', () => {
     const start = history.length;
     const push = vi.spyOn(history, 'pushState');

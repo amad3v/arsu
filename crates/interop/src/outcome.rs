@@ -2,7 +2,7 @@
 //! at a time, so a bad entry is reported instead of failing the file,
 //! and with duplicate detection against the vault and within the file.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::value::RawValue;
@@ -14,12 +14,21 @@ use vault_core::{AccountKey, Entry};
 /// entries that were left out, each with the reason.
 #[derive(Debug, Default)]
 pub struct ImportOutcome {
-  pub imported: Vec<ParsedAccount>,
+  pub imported: Vec<ImportedAccount>,
+  /// The names of the file's groups, empty ones included.
+  pub groups: Vec<String>,
   /// Entries that are not valid accounts.
   pub skipped: Vec<SkippedEntry>,
   /// Valid accounts that are already in the vault, or that appeared
   /// earlier in the same file.
   pub duplicates: Vec<SkippedEntry>,
+}
+
+/// An account to add, and the name of the group the file has it in.
+#[derive(Debug)]
+pub struct ImportedAccount {
+  pub account: ParsedAccount,
+  pub group: Option<String>,
 }
 
 /// An entry that was not imported.
@@ -68,6 +77,11 @@ pub(crate) trait SourceEntry: DeserializeOwned {
   /// How the file names the entry, if it names it at all.
   fn label(&self) -> Option<String>;
 
+  /// The ids of the groups the file has the entry in.
+  fn groups(&self) -> &[String] {
+    &[]
+  }
+
   /// Validates the entry as an account, through the same rules as
   /// every other way of adding one (see [`ParsedAccount::new`]).
   fn into_account(self) -> Result<ParsedAccount, QrError>;
@@ -75,9 +89,11 @@ pub(crate) trait SourceEntry: DeserializeOwned {
 
 /// Imports a backup file's entry list. Each entry is parsed and
 /// validated on its own: one that fails is reported in `skipped` and the
-/// rest still import.
+/// rest still import. `group_names` are the file's groups, by id; an
+/// account is placed in the first of its own that is among them.
 pub(crate) fn import_entries<E: SourceEntry>(
   entries: &[&RawValue],
+  group_names: &HashMap<String, String>,
   known: &KnownAccounts,
 ) -> ImportOutcome {
   let mut sorter = Sorter::new(known);
@@ -85,11 +101,17 @@ pub(crate) fn import_entries<E: SourceEntry>(
     match serde_json::from_str::<E>(raw.get()) {
       Ok(entry) => {
         let label = entry.label().unwrap_or_else(|| numbered(position));
-        sorter.place(label, entry.into_account().map_err(SkipReason::from));
+        let group = entry
+          .groups()
+          .iter()
+          .find_map(|id| group_names.get(id))
+          .cloned();
+        sorter.place(label, entry.into_account().map_err(SkipReason::from), group);
       }
       Err(error) => sorter.place(
         fallback_label(raw, position),
         Err(SkipReason::Malformed(error)),
+        None,
       ),
     }
   }
@@ -143,7 +165,12 @@ impl<'known> Sorter<'known> {
     }
   }
 
-  fn place(&mut self, label: String, candidate: Result<ParsedAccount, SkipReason>) {
+  fn place(
+    &mut self,
+    label: String,
+    candidate: Result<ParsedAccount, SkipReason>,
+    group: Option<String>,
+  ) {
     let account = match candidate {
       Ok(account) => account,
       Err(reason) => {
@@ -163,7 +190,10 @@ impl<'known> Sorter<'known> {
 
     match duplicate {
       Some(reason) => self.outcome.duplicates.push(SkippedEntry { label, reason }),
-      None => self.outcome.imported.push(account),
+      None => self
+        .outcome
+        .imported
+        .push(ImportedAccount { account, group }),
     }
   }
 }
@@ -197,6 +227,7 @@ mod tests {
       otp,
       icon: None,
       tags: Vec::new(),
+      group: None,
       notes: None,
       created_at: 0,
       updated_at: 0,
@@ -220,18 +251,21 @@ mod tests {
     sorter.place(
       "a".into(),
       Ok(account(Some(" github "), "OctoCat", b"seed-1")),
+      None,
     );
     // Same names, different secret: a different enrolment.
     sorter.place(
       "b".into(),
       Ok(account(Some("GitHub"), "octocat", b"seed-2")),
+      None,
     );
     // The same account again in the file.
     sorter.place(
       "c".into(),
       Ok(account(Some("GitHub"), "octocat", b"seed-2")),
+      None,
     );
-    sorter.place("d".into(), Err(QrError::InvalidSecret.into()));
+    sorter.place("d".into(), Err(QrError::InvalidSecret.into()), None);
 
     let outcome = sorter.outcome;
     assert_eq!(outcome.imported.len(), 1);
@@ -263,7 +297,7 @@ mod tests {
     let known: KnownAccounts = [entry(totp)].iter().collect();
     let mut sorter = Sorter::new(&known);
 
-    sorter.place("hotp".into(), Ok(hotp));
+    sorter.place("hotp".into(), Ok(hotp), None);
 
     assert_eq!(sorter.outcome.imported.len(), 1);
   }
@@ -278,7 +312,7 @@ mod tests {
     let known: KnownAccounts = payload.entries.iter().collect();
     let mut sorter = Sorter::new(&known);
 
-    sorter.place("alice".into(), Ok(account(None, "alice", b"seed")));
+    sorter.place("alice".into(), Ok(account(None, "alice", b"seed")), None);
 
     assert_eq!(sorter.outcome.imported.len(), 1);
   }

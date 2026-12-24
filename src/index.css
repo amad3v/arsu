@@ -47,6 +47,13 @@
   --color-warning-bg: #fffbeb;
   --color-warning-border: #f59e0b;
   --color-warning-text: #78350f;
+
+  --color-leave: #f59e0b; /* amber-500, in both themes: under a row swiped out of its group… */
+  --color-leave-text: #111827; /* …and the icon on it, 8.3:1 */
+
+  --color-snackbar: #1f2937; /* gray-800: the phone's toasts, dark on light and light on dark; 13.3:1 on bg-app */
+  --color-snackbar-text: #f9fafb; /* gray-50: 14.1:1 */
+  --color-snackbar-action: #93c5fd; /* blue-300: 8.1:1 */
 }
 
 .dark {
@@ -88,6 +95,10 @@
   --color-warning-bg: #451a03;
   --color-warning-border: #b45309;
   --color-warning-text: #fde68a;
+
+  --color-snackbar: #f3f4f6; /* gray-100: 13.3:1 on bg-card */
+  --color-snackbar-text: #111827; /* gray-900: 16.1:1 */
+  --color-snackbar-action: #1d4ed8; /* blue-700: 6.1:1 */
 }
 
 html,

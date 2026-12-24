@@ -3,18 +3,26 @@ import { createMemo, createSignal, For, mapArray, Match, Show, Switch } from 'so
 import { addEntryFromUri, copyCode, lockVault } from '@api';
 import { errorMessage, isAppError } from '@api/lib';
 import { AddEntryModal } from '@cpt/add-entry-dialog';
-import { AppTitle } from '@cpt/app-title';
+import { AppTitle, listSummary } from '@cpt/app-title';
 import { createBackDismiss } from '@cpt/back-dismiss';
 import { createClock } from '@cpt/dashboard/create-clock';
 import { createEntryList } from '@cpt/dashboard/create-entry-list';
 import { createFlash } from '@cpt/dashboard/create-flash';
 import { visibleItems } from '@cpt/dashboard/entry-search';
 import { DeleteEntry } from '@cpt/delete-entry';
+import { createDialogSubject } from '@cpt/dialog-subject';
 import { createEntryCode, liveCode, NEW_ENTRY_MS } from '@cpt/entry-card';
+import { createEntrySections, EntryGroups } from '@cpt/entry-groups';
 import { entryLabel } from '@cpt/entry-label';
 import { ErrorPanel } from '@cpt/error-panel';
 import { ExportEntryQrModal, ExportSaved, ExportVaultModal } from '@cpt/export-dialogs';
-import { countLabel } from '@cpt/format';
+import {
+  AddAccounts,
+  addAccountsId,
+  createLeaveGroup,
+  GroupsDialog,
+  MoveToGroup,
+} from '@cpt/groups';
 import { ImportModal, ImportResult } from '@cpt/import-dialog';
 import { QrScanner } from '@cpt/qr-scanner';
 import { useSettings } from '@cpt/settings';
@@ -25,7 +33,7 @@ import { toaster } from '@cpt/toaster';
 import { SettingsPage } from './settings-page';
 import { TouchEntryRow } from './touch-entry-row';
 
-import type { EntrySummary } from '@app-types/api';
+import type { EntrySummary, Group } from '@app-types/api';
 import type { EntryCode } from '@cpt/entry-card';
 import type { ImportReport } from '@cpt/import-dialog';
 import type { Component } from 'solid-js';
@@ -42,8 +50,9 @@ const COPIED_FEEDBACK_MS = 1_500;
  * The unlocked vault in the touch interface: the desktop dashboard's list,
  * laid out for a phone. Its dialogs are bottom sheets, each replacing the one
  * it was opened from. A tap on an entry copies its code; its ⋮ button opens
- * the rarer actions in a bottom sheet; the + button adds entries, imports
- * or exports them, and the settings are a page of their own.
+ * the rarer actions in a bottom sheet; a swipe to the right moves it to a
+ * group, to the left out of its own; the + button adds entries, imports or
+ * exports them, and the settings are a page of their own.
  */
 export const TouchDashboard: Component<TouchDashboardProps> = (props) => {
   const settings = useSettings();
@@ -64,6 +73,12 @@ export const TouchDashboard: Component<TouchDashboardProps> = (props) => {
   const [searching, setSearching] = createSignal(false);
   const [query, setQuery] = createSignal('');
   const visible = createMemo(() => visibleItems(codes(), query()));
+  const view = createEntrySections({
+    items: visible,
+    groups: () => list.state.groups,
+    oneOpen: () => settings.values.oneGroupOpen,
+    searching: () => query().trim() !== '',
+  });
 
   const [copiedId, flashCopied] = createFlash<string>(COPIED_FEEDBACK_MS);
   const [newIds, flashNew] = createFlash<ReadonlySet<string>>(NEW_ENTRY_MS);
@@ -79,22 +94,38 @@ export const TouchDashboard: Component<TouchDashboardProps> = (props) => {
   // Whether a backup was just saved, said in a sheet as an import's result is.
   const [exportSaved, setExportSaved] = createSignal(false);
   const [settingsOpen, setSettingsOpen] = createSignal(false);
+  const [groupsOpen, setGroupsOpen] = createSignal(false);
   const [actionsFor, setActionsFor] = createSignal<EntryCode | null>(null);
   const [deleteTarget, setDeleteTarget] = createSignal<EntrySummary | null>(null);
   const [exportTarget, setExportTarget] = createSignal<EntrySummary | null>(null);
+  const [moveTarget, setMoveTarget] = createSignal<EntrySummary | null>(null);
+  const [addTo, setAddTo] = createSignal<Group | null>(null);
+
+  const { groupOf, leave, withdrawUndoFor } = createLeaveGroup({
+    list,
+    onLocked: () => props.onLocked(),
+  });
 
   // Back leaves the search before it leaves the app.
   createBackDismiss(searching, () => closeSearch(), true);
 
+  // Kept while the sheet slides away, so that it neither shrinks nor loses its title.
+  const actionsSubject = createDialogSubject(() => actionsFor()?.entry ?? null);
   const actionsTitle = () => {
-    const item = actionsFor();
-    return item === null ? '' : entryLabel(item.entry);
+    const entry = actionsSubject();
+    return entry === null ? '' : entryLabel(entry);
+  };
+  const actionsGroup = () => {
+    const entry = actionsSubject();
+    return entry === null ? undefined : groupOf(entry);
   };
 
-  const summary = () => {
-    const total = countLabel(list.state.entries.length, 'entry', 'entries');
-    return query().trim() === '' ? total : `${visible().length} of ${total}`;
-  };
+  const summary = () =>
+    listSummary(
+      list.state.entries.length,
+      list.state.groups.length,
+      query().trim() === '' ? null : visible().length,
+    );
 
   function closeSearch() {
     setSearching(false);
@@ -168,6 +199,7 @@ export const TouchDashboard: Component<TouchDashboardProps> = (props) => {
     flashNew(new Set(ids));
     const first = visible().find((item) => ids.includes(item.entry.id));
     if (first !== undefined) {
+      view.reveal(first.entry.id);
       document.getElementById(rowId(first.entry.id))?.scrollIntoView({ block: 'nearest' });
     }
   }
@@ -204,7 +236,7 @@ export const TouchDashboard: Component<TouchDashboardProps> = (props) => {
           fallback={
             <>
               <AppTitle
-                class={'px-2 flex-1'}
+                class={'pl-2 flex-1'}
                 summary={list.state.status === 'ready' ? summary() : null}
               />
               <HeaderButton
@@ -278,27 +310,50 @@ export const TouchDashboard: Component<TouchDashboardProps> = (props) => {
           </Match>
         </Switch>
 
-        <ul
-          aria-label={'Entries'}
-          hidden={visible().length === 0}
-          class={
-            'border border-border rounded-xl bg-bg-card shadow-sm overflow-hidden divide-border divide-y'
-          }
-        >
-          <For each={visible()}>
-            {(item) => (
-              <TouchEntryRow
-                id={rowId(item.entry.id)}
-                code={item}
-                now={now}
-                copied={copiedId() === item.entry.id}
-                isNew={newIds()?.has(item.entry.id) ?? false}
-                onCopy={() => void copy(item)}
-                onActions={() => setActionsFor(item)}
-              />
+        <div hidden={visible().length === 0}>
+          <EntryGroups
+            view={view}
+            oneOpen={settings.values.oneGroupOpen}
+            headingClass={'min-h-12'}
+            action={(group) => (
+              <button
+                id={addAccountsId(group().id)}
+                type={'button'}
+                class={'btn-ghost text-text-muted rounded-full shrink-0 size-12'}
+                aria-label={`Add accounts to ${group().name}`}
+                onClick={() => setAddTo(group())}
+              >
+                <i class={'i-ph-plus size-5'} aria-hidden={'true'} />
+              </button>
             )}
-          </For>
-        </ul>
+            rows={(items, label) => (
+              <ul
+                aria-label={label()}
+                class={
+                  'border border-border rounded-xl bg-bg-card shadow-sm overflow-hidden divide-border divide-y'
+                }
+              >
+                <For each={items()}>
+                  {(item) => (
+                    <TouchEntryRow
+                      id={rowId(item.entry.id)}
+                      code={item}
+                      now={now}
+                      copied={copiedId() === item.entry.id}
+                      isNew={newIds()?.has(item.entry.id) ?? false}
+                      onCopy={() => void copy(item)}
+                      onActions={() => setActionsFor(item)}
+                      onSwipeRight={() => setMoveTarget(item.entry)}
+                      onSwipeLeft={
+                        groupOf(item.entry) === undefined ? null : () => void leave(item.entry)
+                      }
+                    />
+                  )}
+                </For>
+              </ul>
+            )}
+          />
+        </div>
       </div>
 
       <button
@@ -320,7 +375,7 @@ export const TouchDashboard: Component<TouchDashboardProps> = (props) => {
         onClose={() => setActionsFor(null)}
         onExitComplete={openNext}
       >
-        <Show when={actionsFor()?.entry.otpType === 'hotp'}>
+        <Show when={actionsSubject()?.otpType === 'hotp'}>
           <SheetAction
             icon={'i-ph-arrow-clockwise'}
             label={'Generate the next code'}
@@ -333,12 +388,49 @@ export const TouchDashboard: Component<TouchDashboardProps> = (props) => {
           onSelect={() => act((item) => setExportTarget(item.entry))}
         />
         <SheetAction
+          icon={'i-ph-folder-simple'}
+          label={'Move to group'}
+          onSelect={() => act((item) => setMoveTarget(item.entry))}
+        />
+        <Show when={actionsGroup()}>
+          <SheetAction
+            icon={'i-ph-folder-simple-minus'}
+            label={'Leave group'}
+            onSelect={() => act((item) => void leave(item.entry))}
+          />
+        </Show>
+        <SheetAction
           icon={'i-ph-trash'}
           label={'Delete'}
           danger
           onSelect={() => act((item) => setDeleteTarget(item.entry))}
         />
       </Sheet>
+
+      <MoveToGroup
+        entry={moveTarget()}
+        groups={list.state.groups}
+        onClose={() => setMoveTarget(null)}
+        onMoved={() => {
+          withdrawUndoFor(moveTarget()?.id);
+          setMoveTarget(null);
+          void list.refresh();
+        }}
+        onManage={() => {
+          setMoveTarget(null);
+          next = () => setGroupsOpen(true);
+        }}
+        onExitComplete={openNext}
+      />
+      <AddAccounts
+        group={addTo()}
+        entries={list.state.entries}
+        onClose={() => setAddTo(null)}
+        onMoved={(entryIds) => {
+          entryIds.forEach(withdrawUndoFor);
+          void list.refresh().then(() => setAddTo(null));
+        }}
+      />
 
       <Sheet
         open={plusOpen()}
@@ -429,12 +521,22 @@ export const TouchDashboard: Component<TouchDashboardProps> = (props) => {
         open={settingsOpen()}
         onClose={() => setSettingsOpen(false)}
         onSynced={() => void list.refresh()}
+        onGroups={() => setGroupsOpen(true)}
+      />
+
+      <GroupsDialog
+        open={groupsOpen()}
+        groups={list.state.groups}
+        entries={list.state.entries}
+        onClose={() => setGroupsOpen(false)}
+        onChanged={() => void list.refresh()}
       />
 
       <DeleteEntry
         entry={deleteTarget()}
         onClose={() => setDeleteTarget(null)}
         onDeleted={() => {
+          withdrawUndoFor(deleteTarget()?.id);
           setDeleteTarget(null);
           void list.refresh();
         }}

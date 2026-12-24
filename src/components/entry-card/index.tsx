@@ -36,6 +36,9 @@ export interface EntryCardProps {
   /** Its code button, or a double-click on the row outside its buttons. */
   onCopy: () => void;
   onExport: () => void;
+  onMove: () => void;
+  /** Takes the entry out of its group; null when it has none. */
+  onLeave: (() => void) | null;
   onDelete: () => void;
 }
 
@@ -245,6 +248,8 @@ export const EntryCard: Component<EntryCardProps> = (props) => {
           label={label()}
           triggerId={entryActionsId(entry().id)}
           onExport={() => props.onExport()}
+          onMove={() => props.onMove()}
+          onLeave={props.onLeave}
           onDelete={() => props.onDelete()}
         />
       </div>

@@ -42,6 +42,7 @@ fn entry(label: &str) -> Entry {
     },
     icon: None,
     tags: vec![],
+    group: None,
     notes: None,
     created_at: 0,
     updated_at: 0,

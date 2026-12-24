@@ -307,7 +307,7 @@ class BiometricPlugin(private val activity: Activity) : Plugin(activity) {
         } catch (e: KeyPermanentlyInvalidatedException) {
             deleteKey()
             settle(request) {
-                it.reject(e.message ?: "The phone's fingerprints or faces changed.", "invalidated")
+                it.reject(e.message ?: "The phone's biometrics changed.", "invalidated")
             }
             return
         } catch (e: Exception) {

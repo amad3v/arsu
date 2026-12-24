@@ -513,6 +513,9 @@ mod tests {
   /// TOTP ("Gone", "carol").
   const V1_FIXTURE: &[u8] = include_bytes!("../tests/fixtures/vault-v1.bin");
 
+  /// Written by Arsu 1.2.4's code: "alice" and "bob", both TOTP.
+  const V2_FIXTURE: &[u8] = include_bytes!("../tests/fixtures/vault-v2.bin");
+
   fn storage(path: &Path) -> VaultStorage {
     VaultStorage::new(path.to_path_buf())
       .unwrap()
@@ -538,6 +541,7 @@ mod tests {
       },
       icon: None,
       tags: vec![],
+      group: None,
       notes: None,
       created_at: 0,
       updated_at: 0,
@@ -678,7 +682,7 @@ mod tests {
   // ---- format versions -------------------------------------------------
 
   #[test]
-  fn a_v1_vault_opens_and_is_rewritten_as_v2_on_the_next_save() {
+  fn a_v1_vault_opens_and_is_rewritten_as_the_current_version_on_the_next_save() {
     let (_dir, path) = temp_vault();
     fs::write(&path, V1_FIXTURE).unwrap();
     let storage = storage(&path);
@@ -717,6 +721,39 @@ mod tests {
     assert_eq!(labels(&reopened), labels(&vault));
     assert_eq!(reopened.payload.vault_id, vault.payload.vault_id);
     assert_eq!(fs::read(storage.backup_path(1)).unwrap(), V1_FIXTURE);
+  }
+
+  #[test]
+  fn a_v2_vault_opens_and_is_rewritten_as_v3_on_the_next_save() {
+    let (_dir, path) = temp_vault();
+    fs::write(&path, V2_FIXTURE).unwrap();
+    let storage = storage(&path);
+
+    let vault = storage.open(PASSWORD).unwrap();
+    assert_eq!(labels(&vault), ["alice", "bob"]);
+    assert_eq!(
+      fs::read(&path).unwrap(),
+      V2_FIXTURE,
+      "opening does not rewrite"
+    );
+
+    storage.save(&vault).unwrap();
+
+    assert_eq!(&fs::read(&path).unwrap()[4..6], &3u16.to_be_bytes());
+    assert_eq!(labels(&storage.open(PASSWORD).unwrap()), ["alice", "bob"]);
+  }
+
+  #[test]
+  fn a_v2_vault_relabelled_as_v3_does_not_open() {
+    let (_dir, path) = temp_vault();
+    let mut bytes = V2_FIXTURE.to_vec();
+    bytes[4..6].copy_from_slice(&3u16.to_be_bytes());
+    fs::write(&path, bytes).unwrap();
+
+    assert!(matches!(
+      storage(&path).open(PASSWORD),
+      Err(StorageError::Crypto(CryptoError::Decrypt))
+    ));
   }
 
   #[test]

@@ -20,6 +20,10 @@
 //!
 //! The initiator checks the responder's key before sending message 3,
 //! so it never reveals its own identity to a device it does not trust.
+//!
+//! A peer whose snapshot has another vault version ends the session with
+//! [`Output::Incompatible`] instead: neither side merges, and each still
+//! sends its snapshot, so that both learn why.
 
 use std::mem;
 
@@ -66,6 +70,11 @@ pub enum Output {
   },
   /// Both sides have merged. The link can be closed.
   Finished,
+  /// The peer has another vault version, this one: nothing was merged,
+  /// and the session is over. An output rather than an error, so that
+  /// what comes before it, this device's snapshot, is still sent and the
+  /// peer learns the same.
+  Incompatible(u16),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -292,7 +301,15 @@ impl Session {
     bytes: &[u8],
     outputs: &mut Vec<Output>,
   ) -> Result<(), SessionError> {
-    match Message::decode(bytes)? {
+    let message = match Message::decode(bytes) {
+      Err(ProtocolError::UnsupportedProtocol(version)) => {
+        self.state = State::Closed;
+        outputs.push(Output::Incompatible(version));
+        return Ok(());
+      }
+      message => message?,
+    };
+    match message {
       Message::Snapshot(snapshot) => {
         let peer = self.peer.ok_or(SessionError::UnexpectedMessage)?;
         if self.received {

@@ -12,7 +12,7 @@ import {
 import { copyCode, lockVault } from '@api';
 import { errorMessage, isAppError } from '@api/lib';
 import { AddEntryDialog } from '@cpt/add-entry-dialog';
-import { AppTitle } from '@cpt/app-title';
+import { AppTitle, listSummary } from '@cpt/app-title';
 import { DeleteEntry } from '@cpt/delete-entry';
 import {
   createEntryCode,
@@ -22,10 +22,18 @@ import {
   liveCode,
   NEW_ENTRY_MS,
 } from '@cpt/entry-card';
+import { createEntrySections, EntryGroups } from '@cpt/entry-groups';
 import { entryLabel } from '@cpt/entry-label';
 import { ErrorPanel } from '@cpt/error-panel';
 import { ExportEntryQrModal, ExportVaultDialog } from '@cpt/export-dialogs';
 import { countLabel } from '@cpt/format';
+import {
+  AddAccounts,
+  addAccountsId,
+  createLeaveGroup,
+  GroupsDialog,
+  MoveToGroup,
+} from '@cpt/groups';
 import { IconifiedButton } from '@cpt/iconified-btn';
 import { ImportDialog } from '@cpt/import-dialog';
 import { scrollFade } from '@cpt/scroll-fade';
@@ -43,7 +51,7 @@ import { visibleItems } from './entry-search';
 import { currentHighlight, searchKeyAction, shortcutAction, stepHighlight } from './keyboard';
 import { SearchField } from './search-field';
 
-import type { EntrySummary } from '@app-types/api';
+import type { EntrySummary, Group } from '@app-types/api';
 import type { EntryCode } from '@cpt/entry-card';
 import type { Component } from 'solid-js';
 
@@ -83,7 +91,14 @@ export const Dashboard: Component<DashboardProps> = (props) => {
 
   const [query, setQuery] = createSignal('');
   const visible = createMemo(() => visibleItems(codes(), query()));
-  const visibleIds = createMemo(() => visible().map((item) => item.entry.id));
+  const view = createEntrySections({
+    items: visible,
+    groups: () => list.state.groups,
+    oneOpen: () => settings.values.oneGroupOpen,
+    searching: () => query().trim() !== '',
+  });
+  // The rows on screen, which the arrow keys move over: none of a collapsed group.
+  const visibleIds = createMemo(() => view.shown().map((item) => item.entry.id));
   const [chosen, setChosen] = createSignal<string | null>(null);
   const highlighted = createMemo(() => currentHighlight(visibleIds(), chosen()));
   const activeDescendant = () => {
@@ -98,19 +113,25 @@ export const Dashboard: Component<DashboardProps> = (props) => {
 
   const [deleteTarget, setDeleteTarget] = createSignal<EntrySummary | null>(null);
   const [exportTarget, setExportTarget] = createSignal<EntrySummary | null>(null);
+  const [groupsOpen, setGroupsOpen] = createSignal(false);
+  const [moveTarget, setMoveTarget] = createSignal<EntrySummary | null>(null);
+  const [addTo, setAddTo] = createSignal<Group | null>(null);
   // Not reactive: each holds the id of the row a dialog was opened from, read
-  // only once that dialog closes (by then `deleteTarget`/`exportTarget` are
+  // only once that dialog closes (by then its target is
   // already cleared), to give focus back to the row's ⋮ menu.
   let deleteTargetId: string | null = null;
   let exportTargetId: string | null = null;
+  let moveTargetId: string | null = null;
 
   const [root, setRoot] = createSignal<HTMLDivElement>();
   const [search, setSearch] = createSignal<HTMLInputElement>();
 
-  const summary = () => {
-    const total = countLabel(list.state.entries.length, 'entry', 'entries');
-    return query().trim() === '' ? total : `${visible().length} of ${total}`;
-  };
+  const summary = () =>
+    listSummary(
+      list.state.entries.length,
+      list.state.groups.length,
+      query().trim() === '' ? null : visible().length,
+    );
 
   function changeQuery(value: string) {
     setQuery(value);
@@ -129,6 +150,13 @@ export const Dashboard: Component<DashboardProps> = (props) => {
     const trigger = entryId === null ? null : document.getElementById(entryActionsId(entryId));
     return trigger ?? search() ?? null;
   }
+
+  // The move remounts the row, and with it the menu button that had focus.
+  const { groupOf, leave, withdrawUndoFor } = createLeaveGroup({
+    list,
+    onLocked: () => props.onLocked(),
+    onMoved: (entryId) => rowActionsOrSearch(entryId)?.focus(),
+  });
 
   /** Nothing focused, or focus in the dashboard (not in a dialog or menu, which are portalled out). */
   function isInDashboard(node: Node): boolean {
@@ -197,8 +225,9 @@ export const Dashboard: Component<DashboardProps> = (props) => {
     await list.refresh();
     flashNew(new Set(ids));
 
-    const first = visibleIds().find((id) => ids.includes(id));
+    const first = visible().find((item) => ids.includes(item.entry.id))?.entry.id;
     if (first !== undefined) {
+      view.reveal(first);
       setChosen(first);
       scrollRowIntoView(first);
     }
@@ -283,7 +312,7 @@ export const Dashboard: Component<DashboardProps> = (props) => {
             aria-keyshortcuts={'Control+L'}
           />
           <span class={'mx-1 bg-border h-6 w-px'} aria-hidden={'true'} />
-          <SettingsMenu />
+          <SettingsMenu onGroups={() => setGroupsOpen(true)} />
         </div>
       </header>
 
@@ -319,50 +348,112 @@ export const Dashboard: Component<DashboardProps> = (props) => {
           </Match>
         </Switch>
 
-        <ul
-          id={LIST_ID}
-          role={'grid'}
-          aria-label={'Entries'}
-          hidden={visible().length === 0}
-          class={
-            'border border-border rounded-xl bg-bg-card shadow-sm overflow-hidden divide-border divide-y'
-          }
-        >
-          <For each={visible()}>
-            {(item) => (
-              <EntryCard
-                code={item}
-                now={now}
-                highlighted={searchFocused() && highlighted() === item.entry.id}
-                copied={copiedId() === item.entry.id}
-                isNew={newIds()?.has(item.entry.id) ?? false}
-                onSelect={() => {
-                  setChosen(item.entry.id);
-                  search()?.focus();
-                }}
-                onCopy={() => void copy(item)}
-                onExport={() => {
-                  exportTargetId = item.entry.id;
-                  setExportTarget(item.entry);
-                }}
-                onDelete={() => {
-                  deleteTargetId = item.entry.id;
-                  setDeleteTarget(item.entry);
-                }}
-              />
+        <div id={LIST_ID} hidden={visible().length === 0}>
+          <EntryGroups
+            view={view}
+            oneOpen={settings.values.oneGroupOpen}
+            action={(group) => (
+              <button
+                id={addAccountsId(group().id)}
+                type={'button'}
+                class={'text-xs btn-ghost px-2 py-1'}
+                aria-label={`Add accounts to ${group().name}`}
+                onClick={() => setAddTo(group())}
+              >
+                <i class={'i-ph-plus size-4'} aria-hidden={'true'} />
+                {'Add accounts'}
+              </button>
             )}
-          </For>
-        </ul>
+            rows={(items, label) => (
+              <ul
+                role={'grid'}
+                aria-label={label()}
+                class={
+                  'border border-border rounded-xl bg-bg-card shadow-sm overflow-hidden divide-border divide-y'
+                }
+              >
+                <For each={items()}>
+                  {(item) => (
+                    <EntryCard
+                      code={item}
+                      now={now}
+                      highlighted={searchFocused() && highlighted() === item.entry.id}
+                      copied={copiedId() === item.entry.id}
+                      isNew={newIds()?.has(item.entry.id) ?? false}
+                      onSelect={() => {
+                        setChosen(item.entry.id);
+                        search()?.focus();
+                      }}
+                      onCopy={() => void copy(item)}
+                      onExport={() => {
+                        exportTargetId = item.entry.id;
+                        setExportTarget(item.entry);
+                      }}
+                      onMove={() => {
+                        moveTargetId = item.entry.id;
+                        setMoveTarget(item.entry);
+                      }}
+                      onLeave={
+                        groupOf(item.entry) === undefined ? null : () => void leave(item.entry)
+                      }
+                      onDelete={() => {
+                        deleteTargetId = item.entry.id;
+                        setDeleteTarget(item.entry);
+                      }}
+                    />
+                  )}
+                </For>
+              </ul>
+            )}
+          />
+        </div>
       </div>
 
       <p class={'sr-only'} role={'status'}>
         {announcement()}
       </p>
 
+      <GroupsDialog
+        open={groupsOpen()}
+        groups={list.state.groups}
+        entries={list.state.entries}
+        onClose={() => setGroupsOpen(false)}
+        onChanged={() => void list.refresh()}
+        finalFocusEl={() => search() ?? null}
+      />
+
+      <MoveToGroup
+        entry={moveTarget()}
+        groups={list.state.groups}
+        onClose={() => setMoveTarget(null)}
+        // The move remounts the row: close only once the list shows it, so
+        // that focus goes to the new menu button, or the search.
+        onMoved={() => {
+          withdrawUndoFor(moveTarget()?.id);
+          void list.refresh().then(() => setMoveTarget(null));
+        }}
+        onManage={() => {
+          setMoveTarget(null);
+          setGroupsOpen(true);
+        }}
+        finalFocusEl={() => rowActionsOrSearch(moveTargetId)}
+      />
+      <AddAccounts
+        group={addTo()}
+        entries={list.state.entries}
+        onClose={() => setAddTo(null)}
+        onMoved={(entryIds) => {
+          entryIds.forEach(withdrawUndoFor);
+          void list.refresh().then(() => setAddTo(null));
+        }}
+        fallbackFocusEl={() => search() ?? null}
+      />
+
       <DeleteEntry
         entry={deleteTarget()}
         onClose={() => setDeleteTarget(null)}
         onDeleted={() => {
+          withdrawUndoFor(deleteTarget()?.id);
           setDeleteTarget(null);
           void afterDelete();
         }}

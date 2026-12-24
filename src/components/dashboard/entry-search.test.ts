@@ -5,7 +5,7 @@ import { compareEntries, matchesTerms, searchTerms, visibleItems } from './entry
 import type { EntrySummary } from '@app-types/api';
 
 function entry(id: string, issuer: string | null, accountLabel: string): EntrySummary {
-  return { id, issuer, accountLabel, otpType: 'totp', digits: 6, period: 30 };
+  return { id, issuer, accountLabel, otpType: 'totp', digits: 6, period: 30, groupId: null };
 }
 
 const github = entry('1', 'GitHub', 'alice');
