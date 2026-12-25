@@ -3,7 +3,9 @@
 Every notable change to Arsu, newest first. A release's notes are its
 section here. Versions follow [Semantic Versioning](https://semver.org).
 
-## [Unreleased]
+## [2.1.0] — 2026-12-25
+
+Adding several accounts to a group starts with the ones still to sort.
 
 ### Changed
 
