@@ -3,6 +3,13 @@
 Every notable change to Arsu, newest first. A release's notes are its
 section here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Changed
+
+- **Add accounts** to a group lists only the accounts without one. Turn on
+  **Include accounts in other groups** to move those too.
+
 ## [2.0.0] — 2026-12-24
 
 Accounts can be sorted into groups. The vault's format changes for them:

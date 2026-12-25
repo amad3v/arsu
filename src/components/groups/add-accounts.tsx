@@ -7,6 +7,7 @@ import { createDialogOpening } from '@cpt/dialog-subject';
 import { entryLabel } from '@cpt/entry-label';
 import { countLabel } from '@cpt/format';
 import { Modal } from '@cpt/modal';
+import { Switch } from '@cpt/switch';
 import { isTouchUi } from '@cpt/touch-ui';
 
 import type { EntrySummary, Group } from '@app-types/api';
@@ -75,9 +76,13 @@ interface ChecklistProps {
   onMoved: (entryIds: readonly string[]) => void;
 }
 
-/** The dialog's content. It mounts with each opening, so nothing starts ticked. */
+/**
+ * The dialog's content. It mounts with each opening, so nothing starts ticked,
+ * and only the accounts without a group are listed until asked for the others.
+ */
 const Checklist: Component<ChecklistProps> = (props) => {
   const [ticked, setTicked] = createSignal<readonly string[]>([]);
+  const [includeGrouped, setIncludeGrouped] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
   // Kept once busy: the move changes the list, and what was added would vanish
   // from it while the dialog slides away.
@@ -89,9 +94,14 @@ const Checklist: Component<ChecklistProps> = (props) => {
     [],
   );
 
+  const someGrouped = () => others().some((entry) => entry.groupId !== null);
+  const shown = createMemo(() =>
+    includeGrouped() ? others() : others().filter((entry) => entry.groupId === null),
+  );
+
   // Only what the list still shows: an account may leave it while the dialog is open.
   const selected = createMemo(() =>
-    others()
+    shown()
       .map((entry) => entry.id)
       .filter((id) => ticked().includes(id)),
   );
@@ -120,27 +130,47 @@ const Checklist: Component<ChecklistProps> = (props) => {
         when={others().length > 0}
         fallback={<p class={'text-sm'}>{'Every account is already in this group.'}</p>}
       >
-        <ul class={'max-h-[50vh] overflow-y-auto'}>
-          <For each={others()}>
-            {(entry) => (
-              <li>
-                <label
-                  class={`text-sm px-2 rounded-md flex gap-3 items-center hover:bg-bg-hover ${
-                    TOUCH_UI ? 'min-h-12' : 'min-h-9'
-                  }`}
-                >
-                  <input
-                    type={'checkbox'}
-                    class={'accent-primary shrink-0 size-4'}
-                    checked={ticked().includes(entry.id)}
-                    onChange={(event) => toggle(entry.id, event.currentTarget.checked)}
-                  />
-                  <span class={'truncate'}>{entryLabel(entry)}</span>
-                </label>
-              </li>
-            )}
-          </For>
-        </ul>
+        <Show when={someGrouped()}>
+          <button
+            type={'button'}
+            role={'switch'}
+            aria-checked={includeGrouped()}
+            disabled={props.busy}
+            class={`text-sm px-2 text-left rounded-md flex gap-3 w-full items-center hover:bg-bg-hover ${
+              TOUCH_UI ? 'min-h-12' : 'min-h-9'
+            }`}
+            onClick={() => setIncludeGrouped((on) => !on)}
+          >
+            <span class={'flex-1'}>{'Include accounts in other groups'}</span>
+            <Switch on={includeGrouped()} />
+          </button>
+        </Show>
+        <Show
+          when={shown().length > 0}
+          fallback={<p class={'text-sm px-2'}>{'Every account is already in a group.'}</p>}
+        >
+          <ul class={'max-h-[50vh] overflow-y-auto'}>
+            <For each={shown()}>
+              {(entry) => (
+                <li>
+                  <label
+                    class={`text-sm px-2 rounded-md flex gap-3 items-center hover:bg-bg-hover ${
+                      TOUCH_UI ? 'min-h-12' : 'min-h-9'
+                    }`}
+                  >
+                    <input
+                      type={'checkbox'}
+                      class={'accent-primary shrink-0 size-4'}
+                      checked={ticked().includes(entry.id)}
+                      onChange={(event) => toggle(entry.id, event.currentTarget.checked)}
+                    />
+                    <span class={'truncate'}>{entryLabel(entry)}</span>
+                  </label>
+                </li>
+              )}
+            </For>
+          </ul>
+        </Show>
         <Show when={error()}>
           {(message) => (
             <p class={'error'} role={'alert'}>

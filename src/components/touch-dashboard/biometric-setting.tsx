@@ -10,6 +10,7 @@ import {
 } from '@cpt/biometric';
 import { Modal } from '@cpt/modal';
 import { PasswordField } from '@cpt/password-field';
+import { Switch } from '@cpt/switch';
 import { toaster } from '@cpt/toaster';
 
 import type { BiometricStatus } from '@app-types/api';
@@ -85,20 +86,6 @@ export const BiometricSetting: Component = () => {
     </Show>
   );
 };
-
-/** The switch's look; the row is the control. */
-const Switch: Component<{ on: boolean }> = (props) => (
-  <span
-    aria-hidden={'true'}
-    class={'p-0.5 rounded-full flex shrink-0 h-7 w-12 transition-colors items-center'}
-    classList={{ 'bg-primary': props.on, 'bg-border-strong': !props.on }}
-  >
-    <span
-      class={'rounded-full bg-white size-6 shadow-sm transition-transform'}
-      classList={{ 'translate-x-5': props.on }}
-    />
-  </span>
-);
 
 interface EnableBiometricModalProps {
   open: boolean;

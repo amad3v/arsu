@@ -203,7 +203,7 @@ describe('MoveToGroup', () => {
 });
 
 describe('AddAccounts', () => {
-  it('adds every ticked account at once, offering only those not in the group', async () => {
+  it('adds every ticked account at once, those of other groups only when asked', async () => {
     const calls = mockCommands({ move_entries: () => null });
     render(() => (
       <AddAccounts
@@ -215,6 +215,12 @@ describe('AddAccounts', () => {
     ));
 
     fireEvent.click(await screen.findByRole('checkbox', { name: 'bob' }));
+    const include = screen.getByRole('switch', { name: 'Include accounts in other groups' });
+    expect(include.getAttribute('aria-checked')).toBe('false');
+    expect(screen.queryByRole('checkbox', { name: 'carol' })).toBeNull();
+
+    fireEvent.click(include);
+    expect(include.getAttribute('aria-checked')).toBe('true');
     fireEvent.click(screen.getByRole('checkbox', { name: 'carol' }));
     expect(screen.queryByRole('checkbox', { name: 'alice' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Add 2 accounts' }));
@@ -224,6 +230,58 @@ describe('AddAccounts', () => {
         { cmd: 'move_entries', args: { entryIds: ['bob', 'carol'], groupId: 'work' } },
       ]),
     );
+  });
+
+  it('leaves out a ticked account the switch hides again', async () => {
+    const calls = mockCommands({ move_entries: () => null });
+    render(() => (
+      <AddAccounts
+        group={work}
+        entries={[entry('bob', null), entry('carol', 'home')]}
+        onClose={vi.fn()}
+        onMoved={vi.fn()}
+      />
+    ));
+
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'bob' }));
+    fireEvent.click(screen.getByRole('switch'));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'carol' }));
+    fireEvent.click(screen.getByRole('switch'));
+    fireEvent.click(screen.getByRole('button', { name: 'Add 1 account' }));
+
+    await waitFor(() =>
+      expect(calls).toEqual([
+        { cmd: 'move_entries', args: { entryIds: ['bob'], groupId: 'work' } },
+      ]),
+    );
+  });
+
+  it('says when every account has a group, and can still list them', async () => {
+    render(() => (
+      <AddAccounts
+        group={work}
+        entries={[entry('alice', 'work'), entry('carol', 'home')]}
+        onClose={vi.fn()}
+        onMoved={vi.fn()}
+      />
+    ));
+
+    expect(await screen.findByText('Every account is already in a group.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('switch'));
+    expect(screen.getByRole('checkbox', { name: 'carol' })).toBeTruthy();
+    expect(screen.queryByText('Every account is already in a group.')).toBeNull();
+  });
+
+  it.each([
+    ['no other account has a group', [entry('alice', 'work'), entry('bob', null)]],
+    ['every account is in this one', [entry('alice', 'work')]],
+  ])('has no switch when %s', async (_, entries) => {
+    render(() => (
+      <AddAccounts group={work} entries={entries} onClose={vi.fn()} onMoved={vi.fn()} />
+    ));
+
+    await screen.findByRole('dialog');
+    expect(screen.queryByRole('switch')).toBeNull();
   });
 
   it('adds once, and stays open while it does', async () => {
