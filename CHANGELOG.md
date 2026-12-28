@@ -3,7 +3,7 @@
 Every notable change to Arsu, newest first. A release's notes are its
 section here. Versions follow [Semantic Versioning](https://semver.org).
 
-## [Unreleased]
+## [2.2.0] — 2026-12-28
 
 The master password can be changed and is better protected, Arsu finds the
 accounts you have twice, and a computer finds a waiting phone it is also
