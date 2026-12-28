@@ -117,7 +117,7 @@ dependencies = [
 
 [[package]]
 name = "arsu"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "biometric",
  "ble-android",
@@ -331,7 +331,7 @@ checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
 name = "biometric"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "base64 0.23.1",
  "serde",
@@ -397,7 +397,7 @@ dependencies = [
 
 [[package]]
 name = "ble-android"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "base64 0.23.1",
  "log",
@@ -411,7 +411,7 @@ dependencies = [
 
 [[package]]
 name = "ble-linux"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "bluer",
  "dbus",
@@ -825,7 +825,7 @@ dependencies = [
 
 [[package]]
 name = "cmd"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "android_system_properties",
  "arboard",
@@ -1001,7 +1001,7 @@ checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
 
 [[package]]
 name = "crypto"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -1577,12 +1577,11 @@ checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
 
 [[package]]
 name = "field-offset"
-version = "0.3.6"
+version = "0.3.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "38e2275cc4e4fc009b0669731a1e5ab7ebf11f469eaede2bab9309a5b4d6057f"
+checksum = "ad8997c5852f91b33ca373ba3682ce7bb3f17e42f92b801a138cd9ecec0b596c"
 dependencies = [
  "memoffset",
- "rustc_version",
 ]
 
 [[package]]
@@ -2402,7 +2401,7 @@ dependencies = [
 
 [[package]]
 name = "interop"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "aes-gcm",
  "base64 0.23.1",
@@ -3195,7 +3194,7 @@ dependencies = [
 
 [[package]]
 name = "otp"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "hmac",
  "serde",
@@ -3544,7 +3543,7 @@ dependencies = [
 
 [[package]]
 name = "qr"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "base32",
  "otp",
@@ -4282,7 +4281,7 @@ checksum = "ff7589a1859b09232522bb9edf076ca7fcf14ded96685d3fa629db73023ffbb7"
 
 [[package]]
 name = "storage"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "crypto",
  "ctutils",
@@ -5226,7 +5225,7 @@ dependencies = [
 
 [[package]]
 name = "vault-core"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "ciborium",
  "crypto",
@@ -5241,7 +5240,7 @@ dependencies = [
 
 [[package]]
 name = "vault-sync"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "base32",
  "getrandom 0.4.3",

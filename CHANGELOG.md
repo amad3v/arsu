@@ -3,7 +3,7 @@
 Every notable change to Arsu, newest first. A release's notes are its
 section here. Versions follow [Semantic Versioning](https://semver.org).
 
-## [2.2.0] — 2026-12-28
+## [2.2.1] — 2026-12-28
 
 The master password can be changed and is better protected, Arsu finds the
 accounts you have twice, and a computer finds a waiting phone it is also
@@ -50,6 +50,9 @@ as long as they like: only a strong one stops them.
 - **Bluetooth sync is quicker:** the search for a device ends as soon as it has
   found one, instead of always lasting 5 seconds, or 10 to pair. With several
   devices waiting, you still choose one from the list.
+- **Linux:** `field-offset` 0.3.8, which GTK's bindings use, in place of 0.3.6,
+  withdrawn from crates.io. Version 2.2.0 was not released because of it; this
+  one has all of its changes.
 
 ### Fixed
 
