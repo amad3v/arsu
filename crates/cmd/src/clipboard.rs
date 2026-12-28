@@ -25,8 +25,7 @@ use zeroize::Zeroizing;
 
 use crate::error::AppError;
 
-/// A code the frontend asks to copy: 6 to 8 ASCII digits, the only
-/// thing this app ever puts on the clipboard.
+/// A code the frontend asks to copy: 6 to 8 ASCII digits.
 #[derive(Debug)]
 pub struct OtpCode(String);
 
@@ -75,12 +74,12 @@ pub struct CopiedCodes(Mutex<CopyLog>);
 impl CopiedCodes {
   /// Remembers that `code` was just copied, superseding any earlier
   /// copy, and returns the ticket to clear it with.
-  pub fn record(&self, code: &OtpCode) -> CopyTicket {
+  pub fn record(&self, code: &str) -> CopyTicket {
     let mut log = self.log();
     log.copies += 1;
     let ticket = CopyTicket {
       serial: log.copies,
-      digest: digest(code.as_str()),
+      digest: digest(code),
     };
     log.pending = Some(ticket);
     ticket
@@ -241,10 +240,6 @@ mod tests {
     }
   }
 
-  fn code(digits: &str) -> OtpCode {
-    OtpCode::parse(digits.to_owned()).unwrap()
-  }
-
   #[test]
   fn only_6_to_8_ascii_digits_can_be_copied() {
     for valid in ["123456", "1234567", "12345678"] {
@@ -273,7 +268,7 @@ mod tests {
   fn clears_a_code_still_on_the_clipboard() {
     let copies = CopiedCodes::default();
     let clipboard = FakeClipboard::holding("123456");
-    let ticket = copies.record(&code("123456"));
+    let ticket = copies.record("123456");
 
     assert_eq!(clear_if_unchanged(&clipboard, &copies, ticket), Ok(true));
     assert_eq!(clipboard.text(), None);
@@ -283,7 +278,7 @@ mod tests {
   fn leaves_whatever_the_user_copied_since() {
     let copies = CopiedCodes::default();
     let clipboard = FakeClipboard::holding("my other text");
-    let ticket = copies.record(&code("123456"));
+    let ticket = copies.record("123456");
 
     assert_eq!(clear_if_unchanged(&clipboard, &copies, ticket), Ok(false));
     assert_eq!(clipboard.text().as_deref(), Some("my other text"));
@@ -293,7 +288,7 @@ mod tests {
   fn leaves_a_clipboard_without_text() {
     let copies = CopiedCodes::default();
     let clipboard = FakeClipboard(RefCell::new(None));
-    let ticket = copies.record(&code("123456"));
+    let ticket = copies.record("123456");
 
     assert_eq!(clear_if_unchanged(&clipboard, &copies, ticket), Ok(false));
   }
@@ -324,7 +319,7 @@ mod tests {
   fn clears_an_unreadable_clipboard_where_the_platform_asks_for_it() {
     let copies = CopiedCodes::default();
     let clipboard = UnreadableClipboard(FakeClipboard::holding("123456"));
-    let ticket = copies.record(&code("123456"));
+    let ticket = copies.record("123456");
 
     assert_eq!(clear_if_unchanged(&clipboard, &copies, ticket), Ok(true));
     assert_eq!(clipboard.0.text(), None);
@@ -334,8 +329,8 @@ mod tests {
   fn an_unreadable_clipboard_is_still_left_after_a_later_copy() {
     let copies = CopiedCodes::default();
     let clipboard = UnreadableClipboard(FakeClipboard::holding("654321"));
-    let first = copies.record(&code("123456"));
-    copies.record(&code("654321"));
+    let first = copies.record("123456");
+    copies.record("654321");
 
     assert_eq!(clear_if_unchanged(&clipboard, &copies, first), Ok(false));
     assert_eq!(clipboard.0.text().as_deref(), Some("654321"));
@@ -345,8 +340,8 @@ mod tests {
   fn a_later_copy_of_the_same_code_restarts_the_delay() {
     let copies = CopiedCodes::default();
     let clipboard = FakeClipboard::holding("123456");
-    let first = copies.record(&code("123456"));
-    let second = copies.record(&code("123456"));
+    let first = copies.record("123456");
+    let second = copies.record("123456");
 
     assert_eq!(clear_if_unchanged(&clipboard, &copies, first), Ok(false));
     assert_eq!(clipboard.text().as_deref(), Some("123456"));
@@ -356,7 +351,7 @@ mod tests {
   #[test]
   fn a_ticket_clears_at_most_once() {
     let copies = CopiedCodes::default();
-    let ticket = copies.record(&code("123456"));
+    let ticket = copies.record("123456");
     assert_eq!(
       clear_if_unchanged(&FakeClipboard::holding("123456"), &copies, ticket),
       Ok(true)
@@ -372,7 +367,7 @@ mod tests {
     let copies = CopiedCodes::default();
     assert_eq!(copies.pending(), None);
 
-    let ticket = copies.record(&code("123456"));
+    let ticket = copies.record("123456");
     assert_eq!(copies.pending(), Some(ticket));
 
     let clipboard = FakeClipboard::holding("123456");

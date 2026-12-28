@@ -47,13 +47,13 @@ describe('createEntryList', () => {
   it('loads the groups with the entries', async () => {
     mockCommands({
       list_entries: () => [entry('a')],
-      list_groups: () => [{ id: 'work', name: 'Work' }],
+      list_groups: () => [{ id: 'work', name: 'Work', folded: false }],
     });
 
     await createRoot(async (dispose) => {
       const list = createEntryList({ onLocked: vi.fn() });
       await vi.waitFor(() => expect(list.state.status).toBe('ready'));
-      expect(list.state.groups).toEqual([{ id: 'work', name: 'Work' }]);
+      expect(list.state.groups).toEqual([{ id: 'work', name: 'Work', folded: false }]);
       dispose();
     });
   });
@@ -157,7 +157,7 @@ describe('createEntryList', () => {
     const toast = vi.spyOn(toaster, 'create');
     const entryAnswers = [[entry('a')], [entry('a'), entry('b')]];
     const groupAnswers: (() => unknown)[] = [
-      () => [{ id: 'work', name: 'Work' }],
+      () => [{ id: 'work', name: 'Work', folded: false }],
       () => {
         throw appError('StorageIo', 'disk on fire');
       },
@@ -172,7 +172,7 @@ describe('createEntryList', () => {
     await list.refresh();
     expect(list.state.status).toBe('ready');
     expect(list.state.entries.map((e) => e.id)).toEqual(['a']);
-    expect(list.state.groups).toEqual([{ id: 'work', name: 'Work' }]);
+    expect(list.state.groups).toEqual([{ id: 'work', name: 'Work', folded: false }]);
     expect(toast).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'error', description: 'disk on fire' }),
     );
@@ -191,6 +191,28 @@ describe('createEntryList', () => {
     await settle();
 
     expect(onLocked).toHaveBeenCalledOnce();
+    dispose();
+  });
+
+  it('saves the folded groups one change after the other, even after one that failed', async () => {
+    const first = deferred<null>();
+    const answers = [() => first.promise, () => null];
+    const calls = mockCommands({
+      list_entries: () => [],
+      list_groups: () => [],
+      fold_groups: () => answers.shift()?.(),
+    });
+    const saved = () => calls.filter(({ cmd }) => cmd === 'fold_groups').map(({ args }) => args);
+    const { list, dispose } = mount();
+
+    list.saveFolded(['work']);
+    list.saveFolded([]);
+    await settle();
+    expect(saved()).toEqual([{ groupIds: ['work'] }]);
+
+    first.reject(appError('StorageIo', 'disk full'));
+    await settle();
+    expect(saved()).toEqual([{ groupIds: ['work'] }, { groupIds: [] }]);
     dispose();
   });
 });

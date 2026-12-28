@@ -680,3 +680,85 @@ proptest! {
     }
   }
 }
+
+// ---- duplicates the user removed -------------------------------------------
+
+/// Two devices hold three copies of an account under different names, and
+/// each removes the duplicates it knows of before they sync.
+#[test]
+fn removing_duplicates_on_both_devices_leaves_one_copy() {
+  let copies = [
+    hotp(1, "first", b"seed", 3),
+    hotp(2, "second", b"seed", 8),
+    hotp(3, "third", b"seed", 5),
+  ];
+  let removed_on = |entries: &[Entry]| {
+    let mut payload = VaultPayload {
+      vault_id: id(1_000),
+      entries: entries.to_vec(),
+      ..VaultPayload::new()
+    };
+    let ids: Vec<Uuid> = entries[1..].iter().map(|entry| entry.id).collect();
+    payload.remove_duplicates(&ids, 500).unwrap();
+    Replica::of(&payload)
+  };
+
+  // Every device knows them all, or each knows two of the three.
+  for (a, b) in [(&copies[..], &copies[..]), (&copies[..2], &copies[1..])] {
+    let (a, b) = (removed_on(a), removed_on(b));
+    let (merged, _) = merge(&a, &b);
+    assert_eq!(merge(&b, &a).0, merged);
+    assert_eq!(merge(&merged, &a).0, merged);
+    assert_eq!(ids(&merged), [id(1)]);
+    assert_eq!(counter(&merged.entries[0]), 8);
+  }
+}
+
+/// The other device kept using a copy removed here.
+#[test]
+fn a_counter_used_on_a_removed_duplicate_reaches_the_kept_copy() {
+  let mut here = VaultPayload {
+    vault_id: id(1_000),
+    entries: vec![hotp(1, "first", b"seed", 3), hotp(2, "second", b"seed", 3)],
+    ..VaultPayload::new()
+  };
+  here.remove_duplicates(&[id(2)], 500).unwrap();
+  let there = replica(
+    vec![hotp(1, "first", b"seed", 3), hotp(2, "second", b"seed", 12)],
+    vec![],
+  );
+
+  let (merged, _) = merge(&Replica::of(&here), &there);
+
+  assert_eq!(ids(&merged), [id(1)]);
+  assert_eq!(counter(&merged.entries[0]), 12);
+}
+
+/// The list got shorter here, so the summary must say so.
+#[test]
+fn duplicates_removed_on_the_other_device_count_as_deleted() {
+  let copies = vec![
+    totp(1, "first", b"seed"),
+    totp(2, "second", b"seed"),
+    totp(3, "third", b"seed"),
+  ];
+  let mut there = VaultPayload {
+    vault_id: id(1_000),
+    entries: copies.clone(),
+    ..VaultPayload::new()
+  };
+  there.remove_duplicates(&[id(2), id(3)], 500).unwrap();
+  let there = Replica::of(&there);
+
+  let deleted = |entries: &[Entry]| {
+    let (merged, summary) = merge(&replica(entries.to_vec(), vec![]), &there);
+    assert_eq!(ids(&merged), [id(1)]);
+    assert_eq!((summary.added, summary.updated), (0, 0));
+    summary.deleted
+  };
+
+  assert_eq!(deleted(&copies), 2);
+  // The kept copy is new here: it takes the place of one of the others.
+  assert_eq!(deleted(&copies[1..]), 1);
+  assert_eq!(deleted(&copies[1..2]), 0);
+}

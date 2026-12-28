@@ -20,6 +20,7 @@ use std::{thread, time::Duration};
 
 use base64::{Engine, prelude::BASE64_STANDARD};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
+use vault_sync::invitation::parse_code;
 
 use crate::{
   about,
@@ -32,7 +33,7 @@ use crate::{
     AboutInfo, AppLink, BiometricStatus, CodeResponse, DeviceCheck, DiagnosticReportPreview,
     EntrySummary, GroupSummary, ImportSummary, ManualEntryInput, NearbyDevice, PickedFile,
     SecretString, SecretText, Settings, SettingsUpdate, SyncInvitation, SyncOverview, SyncSummary,
-    UiError, parse_entry_id,
+    UiError, parse_entry_id, parse_entry_ids,
   },
   error::AppError,
   file_dialog::{FileDialog, FileType, Purpose},
@@ -89,13 +90,44 @@ pub async fn create_vault(app: AppHandle, master_password: SecretString) -> Resu
 ///
 /// # Errors
 ///
-/// `WrongPassword`, `VaultNotFound`, `NotAVault`, `VaultTruncated`,
+/// `WrongPassword`, `TooManyAttempts`, `VaultNotFound`, `NotAVault`, `VaultTruncated`,
 /// `UnsupportedVaultVersion`, `UnsupportedKdfParams`, `VaultDecode`,
 /// `KeyDerivation`, `VaultInUse`, `StorageIo`, or a vault-write kind (from
 /// upgrading a vault's key-derivation parameters).
 #[tauri::command]
 pub async fn unlock_vault(app: AppHandle, master_password: SecretString) -> Result<(), AppError> {
   with_state(app, move |state| state.unlock_vault(&master_password)).await
+}
+
+/// Changes the master password. The vault stays unlocked; its backups are
+/// deleted and biometric unlock is turned off.
+///
+/// # Errors
+///
+/// `WeakPassword` for the new one, `WrongPassword`, `TooManyAttempts`,
+/// `Locked`, `KeyDerivation`, or a vault-write kind: nothing changed.
+/// `OldBackupLeft`: the password was changed.
+#[tauri::command]
+pub async fn change_master_password(
+  app: AppHandle,
+  current_password: SecretString,
+  new_password: SecretString,
+) -> Result<(), AppError> {
+  with_state(app, move |state| {
+    state.change_master_password(&current_password, &new_password)
+  })
+  .await
+}
+
+/// The seconds left before the master password can be tried again, after
+/// too many wrong ones; zero if it can be now.
+///
+/// # Errors
+///
+/// Only `BackgroundTask`.
+#[tauri::command]
+pub async fn password_wait(app: AppHandle) -> Result<u64, AppError> {
+  with_state(app, |state| Ok(state.password_wait())).await
 }
 
 /// Locks the vault: the key and every decrypted seed leave memory, and
@@ -212,7 +244,7 @@ pub async fn biometric_status(app: AppHandle) -> Result<BiometricStatus, AppErro
 ///
 /// # Errors
 ///
-/// `Locked`, `WrongPassword`, `KeyDerivation`, `BiometricCancelled`,
+/// `Locked`, `WrongPassword`, `TooManyAttempts`, `KeyDerivation`, `BiometricCancelled`,
 /// `BiometricLockout`, `BiometricUnavailable`, `BiometricFailed` or
 /// `FileWrite`.
 #[tauri::command]
@@ -302,7 +334,32 @@ pub async fn copy_code(app: AppHandle, code: String) -> Result<(), AppError> {
       .clipboard()
       .write_text(code.as_str())
       .map_err(AppError::Clipboard)?;
-    let ticket = state.copied_codes().record(&code);
+    let ticket = state.copied_codes().record(code.as_str());
+    clear_clipboard_later(app.clone(), ticket, state.clipboard_clear_after());
+    Ok(())
+  })
+  .await
+}
+
+/// Copies an invitation's text code, to paste on the device that joins, and
+/// clears it as `copy_code` does.
+///
+/// # Errors
+///
+/// `NotAnInvitation` or `MistypedInvitationCode` for anything else, or
+/// `Clipboard`.
+#[tauri::command]
+pub async fn copy_invitation_code(app: AppHandle, code: SecretString) -> Result<(), AppError> {
+  run_blocking(move || {
+    let code = code.expose();
+    parse_code(code)?;
+    let state = app.state::<AppState>();
+    state.record_activity();
+    app
+      .clipboard()
+      .write_text(code)
+      .map_err(AppError::Clipboard)?;
+    let ticket = state.copied_codes().record(code);
     clear_clipboard_later(app.clone(), ticket, state.clipboard_clear_after());
     Ok(())
   })
@@ -373,7 +430,7 @@ pub async fn delete_entry(app: AppHandle, entry_id: String) -> Result<(), AppErr
 ///
 /// # Errors
 ///
-/// `WrongPassword`, `Locked`, `EntryNotFound`, `InvalidEntryId`,
+/// `WrongPassword`, `TooManyAttempts`, `Locked`, `EntryNotFound`, `InvalidEntryId`,
 /// `KeyDerivation` or `QrEncode`.
 #[tauri::command]
 pub async fn export_entry_qr(
@@ -408,6 +465,33 @@ pub async fn export_entry_qr_with_biometric(
   .await
 }
 
+// ---- duplicates --------------------------------------------------------
+
+/// The accounts that give the same codes, one set for each: the copy to
+/// keep first, then those `remove_duplicates` can remove.
+///
+/// # Errors
+///
+/// `Locked`.
+#[tauri::command]
+pub async fn find_duplicates(app: AppHandle) -> Result<Vec<Vec<EntrySummary>>, AppError> {
+  with_state(app, AppState::find_duplicates).await
+}
+
+/// Removes copies `find_duplicates` listed: all of them or none.
+///
+/// # Errors
+///
+/// `InvalidEntryId`, `NotADuplicate`, `Locked`, `SystemClock`, or a
+/// vault-write kind.
+#[tauri::command]
+pub async fn remove_duplicates(app: AppHandle, entry_ids: Vec<String>) -> Result<(), AppError> {
+  with_state(app, move |state| {
+    state.remove_duplicates(&parse_entry_ids(&entry_ids)?)
+  })
+  .await
+}
+
 // ---- groups ------------------------------------------------------------
 
 /// # Errors
@@ -416,6 +500,16 @@ pub async fn export_entry_qr_with_biometric(
 #[tauri::command]
 pub async fn list_groups(app: AppHandle) -> Result<Vec<GroupSummary>, AppError> {
   with_state(app, AppState::list_groups).await
+}
+
+/// Remembers which groups this device shows folded: these, and no other.
+///
+/// # Errors
+///
+/// `Locked`, or a vault-write kind.
+#[tauri::command]
+pub async fn fold_groups(app: AppHandle, group_ids: Vec<String>) -> Result<(), AppError> {
+  with_state(app, move |state| state.fold_groups(&group_ids)).await
 }
 
 /// Creates a group. Returns its id.
@@ -457,7 +551,7 @@ pub async fn delete_group(app: AppHandle, group_id: String) -> Result<(), AppErr
 ///
 /// # Errors
 ///
-/// `WrongPassword`, `KeyDerivation`, or as [`delete_group`].
+/// `WrongPassword`, `TooManyAttempts`, `KeyDerivation`, or as [`delete_group`].
 #[tauri::command]
 pub async fn delete_group_and_entries(
   app: AppHandle,
@@ -503,11 +597,7 @@ pub async fn move_entries(
   group_id: Option<String>,
 ) -> Result<(), AppError> {
   with_state(app, move |state| {
-    let ids = entry_ids
-      .iter()
-      .map(|id| parse_entry_id(id))
-      .collect::<Result<Vec<_>, _>>()?;
-    state.move_entries(&ids, group_id.as_deref())
+    state.move_entries(&parse_entry_ids(&entry_ids)?, group_id.as_deref())
   })
   .await
 }

@@ -74,10 +74,15 @@ thiserror = { version = "^2.0.21" }
 tokio = { version = "^1.53.1", default-features = false, features = ["sync"] }
 uuid = { version = "^1.27.0", features = ["serde", "v7"] }
 zeroize = { version = "^1.9.0" }
+zxcvbn = { version = "^3.1.2", default-features = false }
 
 # The official BlueZ bindings; "bluetoothd" is the GATT server and
 # advertising, through the Bluetooth daemon over D-Bus.
 bluer = { version = "^0.17.4", default-features = false, features = ["bluetoothd"] }
+
+# bluer's own D-Bus library, for the one BlueZ interface it lacks.
+dbus = { version = "^0.9.12" }
+dbus-tokio = { version = "^0.7.6" }
 
 # Structured fields on log records (`key = value; "message"`).
 log = { version = "^0.4.34", features = ["kv", "std"] }

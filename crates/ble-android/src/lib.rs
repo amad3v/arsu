@@ -153,8 +153,8 @@ struct Shared<R: Runtime> {
 #[derive(Serialize)]
 struct StartArgs {
   session: u64,
-  /// In base64; none to advertise for sync.
-  token: Option<String>,
+  /// What to advertise as the data of Arsu's service, in base64.
+  data: String,
   events: Channel,
 }
 
@@ -227,10 +227,7 @@ impl<R: Runtime> BlePeripheral<R> {
     let events = self.0.route.open(session);
     let args = StartArgs {
       session,
-      token: match advertising {
-        Advertising::Sync => None,
-        Advertising::Pairing(token) => Some(BASE64_STANDARD.encode(token)),
-      },
+      data: BASE64_STANDARD.encode(advertising.service_data()),
       events: self.0.reports.clone(),
     };
     // The session exists before Android answers: dropped meanwhile (the

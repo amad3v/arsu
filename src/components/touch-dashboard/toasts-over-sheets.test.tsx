@@ -43,7 +43,7 @@ async function renderDashboard() {
       oneGroupOpen: false,
     }),
     list_entries: () => entries,
-    list_groups: () => [{ id: 'work', name: 'Work' }],
+    list_groups: () => [{ id: 'work', name: 'Work', folded: false }],
     get_current_code: () => ({ code: '123456', expiresInSeconds: 20, nextCode: '654321' }),
     move_entries: (args) => {
       const { entryIds, groupId } = args as { entryIds: string[]; groupId: string | null };

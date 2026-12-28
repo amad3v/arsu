@@ -143,9 +143,14 @@ impl AppState {
     })
   }
 
-  /// The key `master_password` gives for this vault, to compare with the
-  /// vault's own. `check` runs first, to fail before the slow key
-  /// derivation, during which no lock is held.
+  /// The vault's key, from `master_password`: compared with the open
+  /// vault's in constant time. `check` runs first, to fail before the slow
+  /// key derivation, during which no lock is held.
+  ///
+  /// # Errors
+  ///
+  /// [`AppError::WrongPassword`], [`AppError::TooManyAttempts`],
+  /// [`AppError::Locked`], or the error of `check`.
   pub(super) fn password_key(
     &self,
     master_password: &SecretString,
@@ -158,11 +163,14 @@ impl AppState {
       check(&vault.payload)?;
       (vault.salt(), vault.kdf_params())
     };
-    Ok(crypto::derive_key(
-      master_password.expose().as_bytes(),
-      &salt,
-      &kdf_params,
-    )?)
+    self.attempt_password(|| {
+      let key = crypto::derive_key(master_password.expose().as_bytes(), &salt, &kdf_params)?;
+      if self.session().unlocked()?.key_matches(&key) {
+        Ok(key)
+      } else {
+        Err(AppError::WrongPassword)
+      }
+    })
   }
 
   /// Renders one entry as a QR code (SVG), to move it to another app.
@@ -177,23 +185,18 @@ impl AppState {
   ///
   /// # Errors
   ///
-  /// Returns [`AppError::WrongPassword`], [`AppError::Locked`],
-  /// [`AppError::EntryNotFound`], or [`qr::QrError::QrEncode`] if the
+  /// Returns [`AppError::WrongPassword`], [`AppError::TooManyAttempts`],
+  /// [`AppError::Locked`], [`AppError::EntryNotFound`], or [`qr::QrError::QrEncode`] if the
   /// entry is too long for a QR code.
   pub fn export_entry_qr(
     &self,
     id: Uuid,
     master_password: &SecretString,
   ) -> Result<SecretText, AppError> {
-    let candidate = self.password_key(master_password, |payload| {
+    self.password_key(master_password, |payload| {
       find_entry(payload, id).map(|_| ())
     })?;
-    let session = self.session();
-    let vault = session.unlocked()?;
-    if !vault.key_matches(&candidate) {
-      return Err(AppError::WrongPassword);
-    }
-    entry_qr(&vault.payload, id)
+    entry_qr(&self.session().unlocked()?.payload, id)
   }
 }
 

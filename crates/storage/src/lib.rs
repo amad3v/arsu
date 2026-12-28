@@ -18,4 +18,4 @@ pub use paths::AppPaths;
 pub use settings::{
   AutoLockMinutes, ClipboardClearSeconds, InvalidSetting, Settings, SettingsStore, Theme,
 };
-pub use vault::{MAX_BACKUPS, UnlockedVault, VaultStorage};
+pub use vault::{MAX_BACKUPS, NewKey, UnlockedVault, VaultStorage};

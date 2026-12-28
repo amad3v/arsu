@@ -28,6 +28,9 @@ const phone = {
 const overview = { thisDevice, devices: [phone] };
 const synced = { peerName: 'Pixel', added: 2, updated: 0, deleted: 0, paired: false };
 const invitation = { qrSvg: '<svg/>', code: 'ABCDE-FGHJK', expiresAt: 1_760_000_900 };
+/** Finds the invitation's code, whose groups are elements of their own. */
+const isCode = (_: string, element: Element | null) =>
+  element?.tagName === 'CODE' && element.textContent === invitation.code;
 const QR_TEXT = 'ARSU-INVITE:0123456789';
 /** A whole typed code: 55 characters in groups of five. */
 const CODE = 'ABCDE-FGHJK-MNPQR-STVWX-YZ012-34567-89ABC-DEFGH-JKMNP-QRSTV-WXYZ0';
@@ -277,7 +280,7 @@ describe('pairing', () => {
 
     const qr = await screen.findByRole<HTMLImageElement>('img', { name: /invitation/i });
     expect(qr.src).toMatch(/^data:image\/svg\+xml/);
-    expect(screen.getByText('ABCDE-FGHJK')).toBeTruthy();
+    expect(screen.getByText(isCode)).toBeTruthy();
     expect(called('start_bluetooth_pairing')).toHaveLength(1);
 
     await emit('sync-session', { kind: 'finished', summary: { ...synced, paired: true } });
@@ -286,10 +289,38 @@ describe('pairing', () => {
     expect(onSynced).toHaveBeenCalledOnce();
   });
 
+  it('copies the invitation code, and says so', async () => {
+    const { called } = renderDialog({
+      start_bluetooth_pairing: () => invitation,
+      copy_invitation_code: () => null,
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Pair a new device' }));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy the code' }));
+
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeTruthy();
+    expect(called('copy_invitation_code')[0].args).toEqual({ code: 'ABCDE-FGHJK' });
+  });
+
+  it('says why the invitation code was not copied', async () => {
+    renderDialog({
+      start_bluetooth_pairing: () => invitation,
+      copy_invitation_code: () => {
+        throw appError('Clipboard', 'could not use the clipboard');
+      },
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Pair a new device' }));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy the code' }));
+
+    expect(await screen.findByText('could not use the clipboard')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Copy the code' })).toBeTruthy();
+  });
+
   it('stops Bluetooth when the dialog closes', async () => {
     const { called, close } = renderDialog({ start_bluetooth_pairing: () => invitation });
     fireEvent.click(await screen.findByRole('button', { name: 'Pair a new device' }));
-    await screen.findByText('ABCDE-FGHJK');
+    await screen.findByText(isCode);
 
     close();
 
@@ -315,7 +346,9 @@ describe('pairing', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Join with an invitation' }));
 
     // The whole code asks at once, without another tap.
-    fireEvent.input(screen.getByLabelText('Or type its code'), { target: { value: CODE } });
+    fireEvent.input(screen.getByLabelText('Or type or paste its code'), {
+      target: { value: CODE },
+    });
 
     const confirmation = await screen.findByRole('dialog', { name: 'Pair with this device?' });
     // A typed code has no key to write a join file to.
@@ -333,7 +366,9 @@ describe('pairing', () => {
   it('pairs once when the confirmation is tapped twice as it closes', async () => {
     const { called } = renderDialog({ join_over_bluetooth: () => ({ ...synced, paired: true }) });
     fireEvent.click(await screen.findByRole('button', { name: 'Join with an invitation' }));
-    fireEvent.input(screen.getByLabelText('Or type its code'), { target: { value: CODE } });
+    fireEvent.input(screen.getByLabelText('Or type or paste its code'), {
+      target: { value: CODE },
+    });
     const confirmation = await screen.findByRole('dialog', { name: 'Pair with this device?' });
     const pair = within(confirmation).getByRole('button', { name: 'Pair over Bluetooth' });
 
@@ -348,7 +383,7 @@ describe('pairing', () => {
     renderDialog();
     fireEvent.click(await screen.findByRole('button', { name: 'Join with an invitation' }));
 
-    const field = screen.getByLabelText('Or type its code');
+    const field = screen.getByLabelText('Or type or paste its code');
     fireEvent.input(field, { target: { value: CODE.slice(0, -1) } });
     fireEvent.keyDown(field, { key: 'Enter' });
 
@@ -360,7 +395,7 @@ describe('pairing', () => {
     const join = await screen.findByRole('button', { name: 'Join with an invitation' });
     await dialogSettled();
     fireEvent.click(join);
-    const field = screen.getByLabelText('Or type its code');
+    const field = screen.getByLabelText('Or type or paste its code');
     fireEvent.input(field, { target: { value: CODE } });
     fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
     await waitFor(() =>
@@ -375,7 +410,9 @@ describe('pairing', () => {
   it('pairs with nothing when the confirmation is cancelled', async () => {
     const { called } = renderDialog({ join_over_bluetooth: () => ({ ...synced, paired: true }) });
     fireEvent.click(await screen.findByRole('button', { name: 'Join with an invitation' }));
-    fireEvent.input(screen.getByLabelText('Or type its code'), { target: { value: CODE } });
+    fireEvent.input(screen.getByLabelText('Or type or paste its code'), {
+      target: { value: CODE },
+    });
 
     fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
 
@@ -402,7 +439,7 @@ describe('pairing', () => {
     expect(await screen.findByText(/Join file saved/)).toBeTruthy();
     expect(called('export_join_file')[0].args).toEqual({ invitation: QR_TEXT });
     // What the QR code says is no business of the screen.
-    expect(screen.getByLabelText<HTMLInputElement>('Or type its code').value).toBe('');
+    expect(screen.getByLabelText<HTMLInputElement>('Or type or paste its code').value).toBe('');
   });
 
   it('says why joining failed', async () => {
@@ -415,7 +452,9 @@ describe('pairing', () => {
       },
     });
     fireEvent.click(await screen.findByRole('button', { name: 'Join with an invitation' }));
-    fireEvent.input(screen.getByLabelText('Or type its code'), { target: { value: CODE } });
+    fireEvent.input(screen.getByLabelText('Or type or paste its code'), {
+      target: { value: CODE },
+    });
 
     fireEvent.click(await screen.findByRole('button', { name: 'Pair over Bluetooth' }));
 

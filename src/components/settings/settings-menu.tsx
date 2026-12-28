@@ -4,6 +4,7 @@ import { createSignal, For, Show } from 'solid-js';
 import { AUTO_LOCK_MINUTES } from '@api/settings';
 import { AboutDialog } from '@cpt/about-dialog';
 import { APP_NAME } from '@cpt/app-name';
+import { ChangePassword } from '@cpt/change-password';
 import { MenuPanel, MenuRadioOption } from '@cpt/menu';
 import { themeIcon, themeLabel } from '@cpt/theme-toggle/data';
 
@@ -24,9 +25,12 @@ import type { Component, JSX } from 'solid-js';
  * of its values (the vault's behaviour, then the look), then the About
  * dialog.
  */
-export const SettingsMenu: Component<{ onGroups?: () => void }> = (props) => {
+export const SettingsMenu: Component<{ onGroups?: () => void; onDuplicates?: () => void }> = (
+  props,
+) => {
   const settings = useSettings();
   const [aboutOpen, setAboutOpen] = createSignal(false);
+  const [passwordOpen, setPasswordOpen] = createSignal(false);
   let trigger: HTMLButtonElement | undefined;
 
   return (
@@ -66,11 +70,28 @@ export const SettingsMenu: Component<{ onGroups?: () => void }> = (props) => {
             }}
           />
 
+          <Menu.Item
+            value={'change-password'}
+            class={'menu-item'}
+            onSelect={() => setPasswordOpen(true)}
+          >
+            <i class={'i-ph-key text-text-muted size-4'} aria-hidden={'true'} />
+            {'Change master password…'}
+          </Menu.Item>
+
           <Show when={props.onGroups}>
             {(onGroups) => (
               <Menu.Item value={'groups'} class={'menu-item'} onSelect={() => onGroups()()}>
                 <i class={'i-ph-folders text-text-muted size-4'} aria-hidden={'true'} />
                 {'Groups…'}
+              </Menu.Item>
+            )}
+          </Show>
+          <Show when={props.onDuplicates}>
+            {(onDuplicates) => (
+              <Menu.Item value={'duplicates'} class={'menu-item'} onSelect={() => onDuplicates()()}>
+                <i class={'i-ph-copy-simple text-text-muted size-4'} aria-hidden={'true'} />
+                {'Find duplicates…'}
               </Menu.Item>
             )}
           </Show>
@@ -98,6 +119,12 @@ export const SettingsMenu: Component<{ onGroups?: () => void }> = (props) => {
         </MenuPanel>
       </Menu.Root>
 
+      <ChangePassword
+        open={passwordOpen()}
+        onClose={() => setPasswordOpen(false)}
+        onChanged={() => setPasswordOpen(false)}
+        finalFocusEl={() => trigger ?? null}
+      />
       <AboutDialog
         open={aboutOpen()}
         onClose={() => setAboutOpen(false)}

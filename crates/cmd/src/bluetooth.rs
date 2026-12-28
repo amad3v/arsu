@@ -25,6 +25,7 @@ use std::{
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, async_runtime::JoinHandle};
+use tokio::time::Instant;
 use vault_sync::{
   file::FileError,
   gatt::Advertising,
@@ -43,11 +44,15 @@ use crate::{
 /// The event a live session's outcome is reported with.
 pub const SYNC_SESSION_EVENT: &str = "sync-session";
 
-/// How long a scan for nearby devices lasts.
+/// How long to look for devices waiting to sync, at most.
 pub const SCAN_TIME: Duration = Duration::from_secs(5);
 
-/// How long to look for the device showing an invitation.
+/// How long to look for the device showing an invitation, at most.
 pub const PAIRING_SCAN_TIME: Duration = Duration::from_secs(10);
+
+/// How long the search goes on once a device waiting to sync is found, for
+/// any other to be listed next to it. Each advertises several times a second.
+pub const OTHERS_TIME: Duration = Duration::from_secs(1);
 
 /// How long a session waits for the peer's next chunk before taking it as
 /// gone: neither side always hears that the other left.
@@ -70,6 +75,12 @@ impl Idle {
   /// For the central, which has connected to start a session.
   pub(crate) fn started() -> Self {
     Self { started: true }
+  }
+
+  /// Whether the peer has sent something, or was connected to.
+  #[cfg(target_os = "linux")]
+  pub(crate) fn has_started(&self) -> bool {
+    self.started
   }
 
   /// The peer's next chunk; `None` once it is gone, or silent for too long
@@ -337,13 +348,59 @@ pub struct FoundDevice {
   pub token: Option<[u8; TOKEN_LEN]>,
 }
 
+/// What a scan looks for, and so when it is over: as soon as it has found
+/// it, or once its time is up.
+#[derive(Debug)]
+pub(crate) struct Search {
+  /// The invitation's token, when looking for the device that shows it;
+  /// otherwise any device waiting to sync.
+  token: Option<[u8; TOKEN_LEN]>,
+  ends_at: Instant,
+}
+
+impl Search {
+  /// For the devices waiting to sync, from now on.
+  pub(crate) fn to_sync() -> Self {
+    Self {
+      token: None,
+      ends_at: Instant::now() + SCAN_TIME,
+    }
+  }
+
+  /// For the device showing the invitation of `token`, from now on.
+  pub(crate) fn inviting(token: [u8; TOKEN_LEN]) -> Self {
+    Self {
+      token: Some(token),
+      ends_at: Instant::now() + PAIRING_SCAN_TIME,
+    }
+  }
+
+  /// Notes that the scan has heard `device`, once or again.
+  pub(crate) fn heard(&mut self, device: &FoundDevice) {
+    if device.token != self.token {
+      return;
+    }
+    let others = if self.token.is_some() {
+      Duration::ZERO
+    } else {
+      OTHERS_TIME
+    };
+    self.ends_at = self.ends_at.min(Instant::now() + others);
+  }
+
+  /// Resolves when the scan is over.
+  pub(crate) async fn over(&self) {
+    tokio::time::sleep_until(self.ends_at).await;
+  }
+}
+
 /// A platform's Bluetooth central: scan for Arsu peripherals, connect to
 /// one. The rest is [`AppState::run_live_session`].
 pub(crate) trait Central {
   type Peer: ChunkPeer;
 
-  /// The Arsu peripherals that advertise within `duration`.
-  async fn scan(&self, duration: Duration) -> Result<Vec<FoundDevice>, AppError>;
+  /// The Arsu peripherals that advertise until `search` is over.
+  async fn scan(&self, search: Search) -> Result<Vec<FoundDevice>, AppError>;
 
   /// Connects to `address`: the peer, and the link's ATT MTU.
   async fn connect(&self, address: &str) -> Result<(Self::Peer, usize), AppError>;
@@ -358,7 +415,7 @@ pub(crate) trait Central {
 ///
 /// As [`Central::scan`].
 pub(crate) async fn find_devices(central: &impl Central) -> Result<Vec<NearbyDevice>, AppError> {
-  let found = central.scan(SCAN_TIME).await?;
+  let found = central.scan(Search::to_sync()).await?;
   log::info!(
     devices = found.len(),
     pairing = found.iter().filter(|device| device.token.is_some()).count();
@@ -408,7 +465,7 @@ pub(crate) async fn join(
 ) -> Result<SyncSummary, AppError> {
   let (secret, inviter) = invitation::read(text)?;
   let token = advertisement_token(&secret);
-  let found = central.scan(PAIRING_SCAN_TIME).await?;
+  let found = central.scan(Search::inviting(token)).await?;
   log::info!(
     role = labels::PAIRING_JOINING,
     devices = found.len(),

@@ -1,7 +1,15 @@
 // The entry list's parts: a section per group that has accounts, the accounts
 // without a group, and the empty groups; and which sections are open.
 
-import { batch, createComputed, createMemo, createSignal } from 'solid-js';
+import {
+  batch,
+  createComputed,
+  createEffect,
+  createMemo,
+  createSignal,
+  on,
+  untrack,
+} from 'solid-js';
 
 import type { Group } from '@app-types/api';
 import type { HasEntry } from '@cpt/dashboard/entry-search';
@@ -50,6 +58,8 @@ export interface EntrySectionsSource<T> {
   /** One section open at a time, rather than several. */
   oneOpen: Accessor<boolean>;
   searching: Accessor<boolean>;
+  /** Told the ids of the folded groups each time they change, to remember them. */
+  onFolded: (groupIds: readonly string[]) => void;
 }
 
 export interface EntrySections<T> {
@@ -83,12 +93,25 @@ export function createEntrySections<T extends HasEntry>(
   const loose = () => grouped().loose;
   const emptyGroups = () => (source.searching() ? [] : grouped().emptyGroups);
 
+  // The groups listed last. Only a new one says here whether it is folded, as
+  // when the list is loaded or a group renamed: from then on, this decides.
+  let known = new Set<string>();
+
   // A group that loses its last account is no longer closed, so that the next
   // one moved into it shows. A search only hides sections: it changes nothing.
   createComputed(() => {
     if (source.searching()) return;
+    const folded = sections()
+      .filter(({ group }) => group.folded && !known.has(group.id))
+      .map((section) => section.value);
+    known = new Set(source.groups().map((group) => group.id));
     const values = sections().map((section) => section.value);
-    setClosed((before) => before.filter((value) => values.includes(value)));
+    batch(() => {
+      setClosed((before) => [...before, ...folded].filter((value) => values.includes(value)));
+      if (folded.length > 0 && untrack(opened) === undefined) {
+        setOpened(values.find((value) => !folded.includes(value)) ?? null);
+      }
+    });
   });
 
   const openValues = createMemo(() => {
@@ -110,6 +133,20 @@ export function createEntrySections<T extends HasEntry>(
       ...loose(),
     ];
   });
+
+  const foldedIds = createMemo<readonly string[]>(
+    (before) => {
+      // Neither a search nor the first group, open until one is chosen, is a choice.
+      if (source.searching() || (source.oneOpen() && opened() === undefined)) return before;
+      const open = openValues();
+      return sections()
+        .filter((section) => !open.includes(section.value))
+        .map(({ group }) => group.id);
+    },
+    [],
+    { equals: (a, b) => a.length === b.length && a.every((id, index) => id === b[index]) },
+  );
+  createEffect(on(foldedIds, (ids) => source.onFolded(ids), { defer: true }));
 
   function setOpen(values: string[]) {
     if (source.searching()) return;

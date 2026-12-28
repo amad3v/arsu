@@ -12,17 +12,20 @@
 //! * One central per session: the first to write is served, and writes
 //!   from any other device are refused until the next session.
 //!
-//! [`scan`] and [`Central`] are the other side, for computer-to-computer
+//! [`Scan`] and [`Central`] are the other side, for computer-to-computer
 //! sync: find Arsu peripherals, connect, subscribe, write.
 //!
 //! Advertising stops when the session's [`Advertised`] is dropped: the
-//! sync screen owns it.
+//! sync screen owns it. While it waits for a central, it runs
+//! [`Advertised::keep_visible`].
 
 #![cfg(target_os = "linux")]
 
 mod central;
+mod connections;
+mod le_link;
 mod peripheral;
 
 pub use bluer::Address;
-pub use central::{Central, Found, scan};
+pub use central::{Central, Found, Scan};
 pub use peripheral::{Advertised, BleError, CentralGate, Event, GattServer, has_left};

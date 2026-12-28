@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library';
+import { createSignal } from 'solid-js';
 import { describe, expect, it, vi } from 'vitest';
 
 import { appError, mockCommands } from '@cpt/testing/ipc';
@@ -68,6 +69,18 @@ describe('BiometricSetting', () => {
 
     await waitFor(async () => expect((await toggle()).getAttribute('aria-checked')).toBe('false'));
     expect(calls.some((call) => call.cmd === 'disable_biometric_unlock')).toBe(true);
+  });
+
+  it('reads again whether it is on when told that it may have changed', async () => {
+    let status: BiometricStatus = { ...OFF, enabled: true };
+    mockCommands({ biometric_status: () => status });
+    const [changes, setChanges] = createSignal(0);
+    render(() => <BiometricSetting refreshOn={changes()} />);
+    expect((await toggle()).getAttribute('aria-checked')).toBe('true');
+
+    status = OFF;
+    setChanges(1);
+    await waitFor(async () => expect((await toggle()).getAttribute('aria-checked')).toBe('false'));
   });
 
   it('says why it cannot be used, and does not toggle', async () => {

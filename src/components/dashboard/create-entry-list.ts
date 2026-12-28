@@ -1,7 +1,7 @@
 import { batch, untrack } from 'solid-js';
 import { createStore, reconcile } from 'solid-js/store';
 
-import { listEntries, listGroups } from '@api';
+import { foldGroups, listEntries, listGroups } from '@api';
 import { errorMessage, isAppError } from '@api/lib';
 import { toaster } from '@cpt/toaster';
 
@@ -29,6 +29,8 @@ export interface EntryList {
   readonly state: Readonly<EntryListState>;
   /** Loads the list again. A failure after the first load is reported and leaves the list as it was. */
   refresh: () => Promise<void>;
+  /** Remembers which groups are folded: these, and no other. */
+  saveFolded: (groupIds: readonly string[]) => void;
 }
 
 export interface EntryListOptions {
@@ -77,7 +79,15 @@ export function createEntryList(options: EntryListOptions): EntryList {
     }
   }
 
+  // One after the other: the last choice must also be the last one saved.
+  let folding = Promise.resolve();
+
+  function saveFolded(groupIds: readonly string[]) {
+    // Not worth a message: the list is as the user left it, until the next lock.
+    folding = folding.then(() => foldGroups(groupIds)).catch(() => undefined);
+  }
+
   void refresh();
 
-  return { state, refresh };
+  return { state, refresh, saveFolded };
 }

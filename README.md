@@ -34,15 +34,16 @@ Named after Arsu, the god of the evening star worshipped at Palmyra, who protect
 
 ## Features
 
-- **Encrypted vault.** Your master password is stretched with Argon2id (256 MiB, 3 passes), and the whole vault is encrypted with XChaCha20-Poly1305. The file is useless without the password.
+- **Encrypted vault.** Your master password is stretched with Argon2id (256 MiB, 3 passes), and the whole vault is encrypted with XChaCha20-Poly1305. The file is useless without the password. Arsu refuses new passwords that are easy to guess, makes you wait after several wrong ones, and lets you change yours.
 - **Crash-safe saves** that never leave a half-written vault, plus the last three versions kept next to it, in case of a bad edit.
 - **Add accounts** by scanning their QR code with the camera (Android), from an `otpauth://` link, a screenshot of a QR code (paste it, drop it, or pick the file), or by hand.
 - **TOTP and HOTP**, SHA-1/256/512, 6–8 digits, with the next code shown before the current one expires.
-- **Groups**, if you want them, to sort your accounts under headings you can collapse. They are encrypted in the vault, and kept by sync and by encrypted backups.
+- **Groups**, if you want them, to sort your accounts under headings you can collapse. They are encrypted in the vault, and kept by sync and by encrypted backups. Arsu remembers which ones you collapsed.
 - **Quick to use from the keyboard:** type to search, arrows to choose, Enter to copy. Or double-click a row.
 - **Locks itself** after an idle time you choose (5 minutes by default, counting time the computer sleeps).
 - **Clears copied codes** from the clipboard after a delay you choose (20 seconds by default), unless you copied something else meanwhile, and asks clipboard managers not to keep them in their history. On Android, codes are marked sensitive, so the clipboard preview and keyboards don't show them.
 - **Imports** Aegis and 2FAS backups, plain or encrypted, skipping accounts you already have. **Exports** an encrypted Aegis backup, or a single account as a QR code (after asking for your master password again).
+- **Finds duplicates:** accounts that give the same codes, even under different names, and removes the extra copies once you have reviewed them.
 - **Light and dark themes**, or following the system.
 - **Syncs your devices with each other, offline.** Pair a device once, by QR code or a typed code, then sync over Bluetooth, between any two of your phones and computers, or with an encrypted sync file. Each device keeps its own master password; nothing is ever sent over a network.
 
@@ -83,7 +84,7 @@ Each [release](https://github.com/amad3v/arsu/releases) has the APK, `arsu-<vers
 
 ## Syncing your devices
 
-Arsu keeps one vault the same on all your phones and computers without any network: devices talk to each other directly over Bluetooth, or through a sync file you move yourself. Accounts added on one device appear on the others, deleted ones are deleted everywhere, HOTP counters never go back, and an account added on two devices ends up once. Each device keeps its own master password.
+Arsu keeps one vault the same on all your phones and computers without any network: devices talk to each other directly over Bluetooth, or through a sync file you move yourself. Accounts added on one device appear on the others, deleted ones are deleted everywhere, HOTP counters never go back, and an account added on two devices under the same name ends up once (**Find duplicates** handles the others). Each device keeps its own master password.
 
 Sync is optional: a single device needs none of it.
 
@@ -128,6 +129,7 @@ On Linux:
 | --------------------- | ---------------------------------------------------------------------------------------- |
 | Vault                 | `$XDG_DATA_HOME/arsu/vault` (`~/.local/share/arsu/vault`)                                |
 | Its previous versions | `vault.bak.1` to `vault.bak.3`, next to it                                               |
+| Wrong passwords count | `vault.attempts`, next to it, only after a wrong password                                |
 | Settings              | `$XDG_CONFIG_HOME/arsu/settings.json` (`~/.config/arsu/settings.json`)                   |
 | This device's id      | `$XDG_STATE_HOME/arsu/installation-id` (`~/.local/state/arsu/installation-id`), for sync |
 | Diagnostic log        | `~/.local/share/io.github.amad3v.arsu/logs/`                                             |
@@ -136,6 +138,8 @@ On Android, they live in the app's private storage, `/data/user/0/io.github.amad
 
 **Back up the vault file.** It is the whole backup: copy it anywhere, since it can't be read without your master password.
 
+**Change a weak master password.** Arsu 2.1.0 and earlier accepted passwords that are easy to guess, and updating doesn't check yours: if it's weak, or used anywhere else, change it in **Settings → Change master password**, on each of your devices.
+
 **Don't forget your master password.** It can't be recovered or reset, and neither can the accounts without it. Keep your services' recovery codes somewhere safe too.
 
 ## Security
@@ -143,7 +147,7 @@ On Android, they live in the app's private storage, `/data/user/0/io.github.amad
 What Arsu protects against:
 
 - **A stolen computer, disk or backup of your files.** The vault resists offline password guessing for as long as your master password's strength allows. Choose a long one.
-- **The interface itself.** The secrets never leave the Rust side of the app: the interface only ever receives codes. It loads nothing from the network (a strict Content Security Policy), and can call only the app's own commands.
+- **The interface itself.** The secrets stay in the Rust side of the app: the interface receives only codes, and an account's QR code once you confirm it's you. It loads nothing from the network (a strict Content Security Policy), and can call only the app's own commands.
 - **Leftovers.** Copied codes are cleared from the clipboard, and the app writes no core dumps that could hold the unlocked vault.
 
 What it can't protect against:

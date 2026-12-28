@@ -55,8 +55,8 @@ private const val NEARBY = "nearby"
 class StartArgs {
     var session: Long = 0
 
-    /** An invitation's token, in base64, to advertise for pairing; none to advertise for sync. */
-    var token: String? = null
+    /** What to advertise as the data of Arsu's service, in base64. */
+    lateinit var data: String
     lateinit var events: Channel
 }
 
@@ -194,7 +194,7 @@ class BlePeripheralPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun start(invoke: Invoke) {
         val args = invoke.parseArgs(StartArgs::class.java)
-        val token = args.token?.let { Base64.decode(it, Base64.NO_WRAP) }
+        val serviceData = Base64.decode(args.data, Base64.NO_WRAP)
         val adapter = manager.adapter
         if (adapter == null || !adapter.isEnabled) {
             invoke.reject("Bluetooth is off", "off")
@@ -222,7 +222,7 @@ class BlePeripheralPlugin(private val activity: Activity) : Plugin(activity) {
         }
         withService { ready ->
             if (ready) {
-                advertise(leAdvertiser, args.session, token, invoke)
+                advertise(leAdvertiser, args.session, serviceData, invoke)
             } else {
                 invoke.reject("Arsu's Bluetooth service could not be opened", "failed")
             }
@@ -350,26 +350,19 @@ class BlePeripheralPlugin(private val activity: Activity) : Plugin(activity) {
         waiters.forEach { it(opened) }
     }
 
-    private fun advertise(leAdvertiser: BluetoothLeAdvertiser, sessionId: Long, token: ByteArray?, invoke: Invoke) {
+    private fun advertise(leAdvertiser: BluetoothLeAdvertiser, sessionId: Long, serviceData: ByteArray, invoke: Invoke) {
         val settings = AdvertiseSettings.Builder()
             .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
             .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
             .setConnectable(true)
             .setTimeout(0)
             .build()
-        // Each fits a legacy advertisement (31 bytes), as on a computer:
-        // flags and the service's UUID (21 bytes), or flags and the token as the
-        // service's data (29 bytes). No name, no transmit power.
+        // Fits a legacy advertisement (31 bytes), as on a computer: flags and the
+        // service's data, 29 bytes with a token. No name, no transmit power.
         val data = AdvertiseData.Builder()
             .setIncludeDeviceName(false)
             .setIncludeTxPowerLevel(false)
-            .apply {
-                if (token == null) {
-                    addServiceUuid(ParcelUuid(SERVICE_UUID))
-                } else {
-                    addServiceData(ParcelUuid(SERVICE_UUID), token)
-                }
-            }
+            .addServiceData(ParcelUuid(SERVICE_UUID), serviceData)
             .build()
         val started = object : AdvertiseCallback() {
             override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {

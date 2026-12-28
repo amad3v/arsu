@@ -11,6 +11,7 @@ import { createFlash } from '@cpt/dashboard/create-flash';
 import { visibleItems } from '@cpt/dashboard/entry-search';
 import { DeleteEntry } from '@cpt/delete-entry';
 import { createDialogSubject } from '@cpt/dialog-subject';
+import { FindDuplicates } from '@cpt/duplicates';
 import { createEntryCode, liveCode, NEW_ENTRY_MS } from '@cpt/entry-card';
 import { createEntrySections, EntryGroups } from '@cpt/entry-groups';
 import { entryLabel } from '@cpt/entry-label';
@@ -78,6 +79,7 @@ export const TouchDashboard: Component<TouchDashboardProps> = (props) => {
     groups: () => list.state.groups,
     oneOpen: () => settings.values.oneGroupOpen,
     searching: () => query().trim() !== '',
+    onFolded: list.saveFolded,
   });
 
   const [copiedId, flashCopied] = createFlash<string>(COPIED_FEEDBACK_MS);
@@ -95,6 +97,7 @@ export const TouchDashboard: Component<TouchDashboardProps> = (props) => {
   const [exportSaved, setExportSaved] = createSignal(false);
   const [settingsOpen, setSettingsOpen] = createSignal(false);
   const [groupsOpen, setGroupsOpen] = createSignal(false);
+  const [duplicatesOpen, setDuplicatesOpen] = createSignal(false);
   const [actionsFor, setActionsFor] = createSignal<EntryCode | null>(null);
   const [deleteTarget, setDeleteTarget] = createSignal<EntrySummary | null>(null);
   const [exportTarget, setExportTarget] = createSignal<EntrySummary | null>(null);
@@ -522,6 +525,7 @@ export const TouchDashboard: Component<TouchDashboardProps> = (props) => {
         onClose={() => setSettingsOpen(false)}
         onSynced={() => void list.refresh()}
         onGroups={() => setGroupsOpen(true)}
+        onDuplicates={() => setDuplicatesOpen(true)}
       />
 
       <GroupsDialog
@@ -530,6 +534,17 @@ export const TouchDashboard: Component<TouchDashboardProps> = (props) => {
         entries={list.state.entries}
         onClose={() => setGroupsOpen(false)}
         onChanged={() => void list.refresh()}
+      />
+
+      <FindDuplicates
+        open={duplicatesOpen()}
+        groups={list.state.groups}
+        onClose={() => setDuplicatesOpen(false)}
+        onRemoved={(entryIds) => {
+          entryIds.forEach(withdrawUndoFor);
+          setDuplicatesOpen(false);
+          void list.refresh();
+        }}
       />
 
       <DeleteEntry

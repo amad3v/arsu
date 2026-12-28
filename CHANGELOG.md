@@ -3,6 +3,70 @@
 Every notable change to Arsu, newest first. A release's notes are its
 section here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+The master password can be changed and is better protected, Arsu finds the
+accounts you have twice, and a computer finds a waiting phone it is also
+paired with for sound or files.
+
+**Important: if your master password is weak, change it now**, in **Settings →
+Change master password**, on each of your devices. Until now, Arsu accepted any
+password of 12 characters or more, even `123456789012`, and updating doesn't
+check the one you have. Whoever gets a copy of your vault can try passwords for
+as long as they like: only a strong one stops them.
+
+### Added
+
+- **Find duplicates**, in **Settings**, lists the accounts that give the same
+  codes, even under different names, and removes the extra copies once you
+  have reviewed them. The copy you added first stays, with the highest HOTP
+  counter and, if it had no group, the group of a removed one. Sync removes
+  the copies from your other devices too; if each device imported the
+  accounts on its own, sync them once first. Accounts with the same secret
+  but other settings, whose codes differ, are left alone.
+- **Change master password**, in **Settings**, asks for the current one and
+  re-encrypts the vault. Its automatic backups on the device are deleted, as
+  the old password would still open them, and unlocking with biometrics has to
+  be turned on again. Each of your devices keeps its own password; backups you
+  exported keep the one you gave them.
+- **Copy an invitation's code**, with the button next to it, to paste it on the
+  computer that joins. It is cleared from the clipboard as other codes are.
+  There is nothing to type at all if the computer shows the invitation and the
+  phone scans it.
+
+### Changed
+
+- **Arsu remembers which groups you collapsed**, after it locks and after a
+  restart. Each device keeps its own, encrypted in the vault.
+- **New passwords that are easy to guess are refused**, and Arsu says why:
+  common passwords, sequences (`01234567890123`) and repeats, even with 12
+  characters or more. This applies to the master password of a new vault and to
+  the password of an encrypted backup. Existing vaults open as before.
+- **After five wrong master passwords in a row, Arsu makes you wait** before
+  the next try: 1 minute, then 5, 15 and 30 for each further one. Restarting
+  Arsu doesn't shorten it, and it goes on while Arsu is closed. The right
+  password ends the count, and unlocking with biometrics still works meanwhile.
+  Nothing is ever erased.
+- **Bluetooth sync is quicker:** the search for a device ends as soon as it has
+  found one, instead of always lasting 5 seconds, or 10 to pair. With several
+  devices waiting, you still choose one from the list.
+
+### Fixed
+
+- **Android 8, and Samsung phones with Android 9: unlocking with a fingerprint.**
+  The phone accepted the finger, but Arsu kept waiting, also when turning
+  biometric unlock on.
+- **Android:** the seconds left on a code are larger, as they were meant to be.
+- **Linux: sync with a phone that waits, when it is also paired with the
+  computer** in the system's Bluetooth settings. The computer never found
+  it, or couldn't connect. Update Arsu on both. Ending a sync no longer cuts
+  the phone's sound either (BlueZ 5.84 and later).
+- **Linux:** looking for devices no longer fails because some other
+  Bluetooth device went out of reach meanwhile.
+- **Linux:** phones find a waiting computer at the first try. It announced
+  itself so rarely that they often missed it, and not at all while some other
+  device, such as another computer nearby, was connected to it.
+
 ## [2.1.0] — 2026-12-25
 
 Adding several accounts to a group starts with the ones still to sort.

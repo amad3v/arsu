@@ -56,7 +56,9 @@ describe('UnlockScreen', () => {
     await waitFor(() => {
       expect(onDone).toHaveBeenCalledOnce();
     });
-    expect(calls).toEqual([{ cmd: 'unlock_vault', args: { masterPassword: 'correct horse' } }]);
+    expect(calls.filter(({ cmd }) => cmd !== 'password_wait')).toEqual([
+      { cmd: 'unlock_vault', args: { masterPassword: 'correct horse' } },
+    ]);
   });
 
   it('marks a wrong password on the field and selects it for retyping', async () => {

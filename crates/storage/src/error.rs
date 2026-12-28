@@ -31,6 +31,17 @@ pub enum StorageError {
     #[source]
     source: io::Error,
   },
+  /// The vault was saved under a new key, so this is not a failed save:
+  /// what opened it before still opens the backup that is left.
+  #[error(
+    "the vault is saved under a new key, but the old one still opens a backup that could \
+     not be deleted: delete {path} yourself"
+  )]
+  OldBackup {
+    path: PathBuf,
+    #[source]
+    source: io::Error,
+  },
   #[error(transparent)]
   Crypto(#[from] CryptoError),
   #[error(transparent)]

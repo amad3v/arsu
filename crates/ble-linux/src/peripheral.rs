@@ -1,8 +1,11 @@
 use std::{
-  collections::{BTreeMap, BTreeSet},
+  collections::BTreeMap,
+  convert::Infallible,
   fmt,
+  ops::RangeInclusive,
   pin::Pin,
   sync::{Arc, Mutex, PoisonError},
+  time::Duration,
 };
 
 use bluer::{
@@ -18,8 +21,19 @@ use futures_util::{Stream, StreamExt};
 use tokio::sync::mpsc;
 use vault_sync::gatt::{Advertising, RX_UUID, SERVICE_UUID, TX_UUID};
 
+use crate::connections::Connections;
+
 /// Chunks waiting for the app, at most: a full ATT window and then some.
 const QUEUE_LEN: usize = 256;
+
+/// How often to advertise. `BlueZ` does so every 1.28 s unless told, too
+/// rarely for a phone's five-second scan to notice reliably.
+const ADVERTISING_INTERVAL: RangeInclusive<Duration> =
+  Duration::from_millis(100)..=Duration::from_millis(150);
+
+/// How long a device that connects has to start a session before this
+/// computer advertises again. Arsu's writes about a second after it connects.
+const RENEW_DELAY: Duration = Duration::from_secs(2);
 
 /// What the central did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,6 +51,8 @@ pub enum Event {
 pub enum BleError {
   #[error("Bluetooth is not available: {0}")]
   Bluetooth(#[from] bluer::Error),
+  #[error("Bluetooth is not available: {0}")]
+  DBus(#[from] dbus::Error),
   #[error("the other device has not subscribed to Arsu's notifications")]
   NotSubscribed,
   #[error("this device does not serve Arsu's sync service")]
@@ -108,17 +124,11 @@ pub fn has_left(event: &DeviceEvent) -> bool {
 /// The advertisement for `advertising`.
 #[must_use]
 pub fn advertisement(advertising: Advertising) -> Advertisement {
-  let (service_uuids, service_data) = match advertising {
-    Advertising::Sync => (BTreeSet::from([SERVICE_UUID]), BTreeMap::new()),
-    Advertising::Pairing(token) => (
-      BTreeSet::new(),
-      BTreeMap::from([(SERVICE_UUID, token.to_vec())]),
-    ),
-  };
   Advertisement {
-    service_uuids,
-    service_data,
+    service_data: BTreeMap::from([(SERVICE_UUID, advertising.service_data())]),
     discoverable: Some(true),
+    min_interval: Some(*ADVERTISING_INTERVAL.start()),
+    max_interval: Some(*ADVERTISING_INTERVAL.end()),
     ..Advertisement::default()
   }
 }
@@ -226,9 +236,51 @@ impl fmt::Debug for GattServer {
 }
 
 /// A session's advertisement: advertising stops when it is dropped.
-#[derive(Debug)]
 pub struct Advertised {
-  _handle: AdvertisementHandle,
+  adapter: Adapter,
+  advertising: Advertising,
+  /// None if the last attempt to advertise again failed.
+  handle: Option<AdvertisementHandle>,
+  connections: Connections,
+}
+
+impl fmt::Debug for Advertised {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.debug_struct("Advertised")
+      .field("advertising", &self.advertising)
+      .finish_non_exhaustive()
+  }
+}
+
+impl Advertised {
+  /// Keeps this computer findable while no session has started: runs until
+  /// dropped.
+  ///
+  /// Any device nearby may connect, such as another computer. That ends the
+  /// advertising, and Linux takes it up again only once that device is gone:
+  /// until then no phone would find this computer.
+  pub async fn keep_visible(&mut self) -> Infallible {
+    loop {
+      if self.handle.is_some() {
+        self.connections.next().await;
+      }
+      tokio::time::sleep(RENEW_DELAY).await;
+      self.connections.forget();
+      // Withdrawn first: an adapter may have room for one only.
+      self.handle = None;
+      match self
+        .adapter
+        .advertise(advertisement(self.advertising))
+        .await
+      {
+        Ok(handle) => {
+          log::info!("advertising again after a connection");
+          self.handle = Some(handle);
+        }
+        Err(error) => log::info!(error:% = error; "advertising again failed"),
+      }
+    }
+  }
 }
 
 impl GattServer {
@@ -285,6 +337,8 @@ impl GattServer {
     // central subscribes, so a central arriving while the last session's
     // is still subscribed brings no new one.
     while self.events.try_recv().is_ok() {}
+    // Listening first: a device may connect as soon as this advertises.
+    let connections = Connections::listen(self.adapter.name()).await?;
     let handle = self.adapter.advertise(advertisement(advertising)).await?;
     // The address a central connects to, to match against its own log
     // (not the adapter's name, which is usually the computer's); the
@@ -292,7 +346,12 @@ impl GattServer {
     if let Ok(address) = self.adapter.address().await {
       log::info!(adapter:% = address; "advertising");
     }
-    Ok(Advertised { _handle: handle })
+    Ok(Advertised {
+      adapter: self.adapter.clone(),
+      advertising,
+      handle: Some(handle),
+      connections,
+    })
   }
 
   /// The session's next chunk, with the link's ATT MTU; `None` once its
@@ -388,14 +447,28 @@ mod tests {
   const OTHER: Address = Address([9, 9, 9, 9, 9, 9]);
 
   #[test]
-  fn sync_mode_advertises_the_service_and_nothing_about_the_device() {
+  fn sync_mode_marks_the_service_and_says_nothing_about_the_device() {
     let advertisement = advertisement(Advertising::Sync);
 
-    assert_eq!(advertisement.service_uuids, BTreeSet::from([SERVICE_UUID]));
-    assert!(advertisement.service_data.is_empty());
+    // Not in the list of services, which BlueZ ignores for a paired device.
+    assert!(advertisement.service_uuids.is_empty());
+    assert_eq!(
+      advertisement.service_data,
+      BTreeMap::from([(SERVICE_UUID, vec![0])])
+    );
     assert!(advertisement.manufacturer_data.is_empty());
     assert_eq!(advertisement.local_name, None);
     assert_eq!(advertisement.discoverable, Some(true));
+  }
+
+  #[test]
+  fn advertises_often_enough_for_a_short_scan() {
+    for advertising in [Advertising::Sync, Advertising::Pairing([7; TOKEN_LEN])] {
+      let advertisement = advertisement(advertising);
+
+      assert_eq!(advertisement.min_interval, Some(Duration::from_millis(100)));
+      assert_eq!(advertisement.max_interval, Some(Duration::from_millis(150)));
+    }
   }
 
   #[test]

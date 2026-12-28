@@ -9,21 +9,20 @@ use ble_android::BlePeripheralExt;
 use tauri::{AppHandle, Wry};
 use tauri_plugin_blec::{
   ALLOW_IBEACONS, Connection, Handler, OnDisconnectHandler, check_permissions, get_handler,
-  models::{AdapterState, ScanFilter, WriteType},
+  models::{AdapterState, BleDevice, ScanFilter, WriteType},
 };
 use tokio::sync::mpsc;
 use vault_sync::gatt::{Advertising, RX_UUID, SERVICE_UUID, TX_UUID, advertises_arsu, token_of};
 
-use super::{Central, FoundDevice, Idle, Peripheral};
+use super::{Central, FoundDevice, Idle, Peripheral, Search};
 use crate::{error::AppError, state::ChunkPeer};
 
 /// The ATT MTU to ask for: the most Android allows (it asks for it itself
 /// from Android 14 on).
 const REQUESTED_MTU: u16 = 517;
 
-/// How long past its duration a scan may take before it is stopped: the
-/// plugin polls for devices, and each poll takes a moment.
-const SCAN_GRACE: Duration = Duration::from_secs(5);
+/// How long the plugin may scan: longer than any [`Search`], which stops it.
+const PLUGIN_SCAN_TIME: Duration = Duration::from_secs(60);
 
 /// The highest Android version (API level) where scanning for Bluetooth
 /// needs the location permission: Android 11.
@@ -83,7 +82,7 @@ impl BlecCentral {
 impl Central for BlecCentral {
   type Peer = BlecPeer;
 
-  async fn scan(&self, duration: Duration) -> Result<Vec<FoundDevice>, AppError> {
+  async fn scan(&self, mut search: Search) -> Result<Vec<FoundDevice>, AppError> {
     self.ensure_on().await?;
     let needs_location = needs_location_permission();
     // The plugin asks for location below Android 12 only with this flag
@@ -96,7 +95,7 @@ impl Central for BlecCentral {
     }
 
     let (updates, mut found) = mpsc::channel(8);
-    let millis = u64::try_from(duration.as_millis()).unwrap_or(u64::MAX);
+    let millis = u64::try_from(PLUGIN_SCAN_TIME.as_millis()).unwrap_or(u64::MAX);
     self
       .0
       // Unfiltered: the plugin's service filter misses a computer waiting
@@ -104,36 +103,33 @@ impl Central for BlecCentral {
       .discover(Some(updates), millis, ScanFilter::None, needs_location)
       .await
       .map_err(AppError::Blec)?;
-    // Each update is the whole list so far, and the plugin closes the
-    // channel once the scan ends: the last update is the answer.
+    // Each update is the whole list so far, each device as it advertised
+    // last: the last update is the answer.
+    let mut devices_seen = 0;
     let mut latest = Vec::new();
-    let deadline = tokio::time::sleep(duration + SCAN_GRACE);
-    tokio::pin!(deadline);
     loop {
       tokio::select! {
         update = found.recv() => match update {
-          Some(devices) => latest = devices,
+          Some(devices) => {
+            devices_seen = devices.len();
+            latest = arsu_among(devices);
+            for device in &latest {
+              search.heard(device);
+            }
+          }
           None => break,
         },
-        () = &mut deadline => {
-          // Stop the scan before dropping the channel: the plugin's scan
-          // panics on sending to a closed one, and would never stop.
+        () = search.over() => {
           let _ = self.0.stop_scan().await;
+          // The channel stays until the plugin has let go of it: its scan
+          // panics on sending to a closed one.
+          while found.recv().await.is_some() {}
           break;
         }
       }
     }
-    log::info!(devices_seen = latest.len(), location_asked = needs_location; "scan ended");
-    Ok(
-      latest
-        .into_iter()
-        .filter(|device| advertises_arsu(&device.services, &device.service_data))
-        .map(|device| FoundDevice {
-          token: token_of(&device.service_data),
-          address: device.address,
-        })
-        .collect(),
-    )
+    log::info!(devices_seen, location_asked = needs_location; "scan ended");
+    Ok(latest)
   }
 
   async fn connect(&self, address: &str) -> Result<(BlecPeer, usize), AppError> {
@@ -166,6 +162,18 @@ impl Central for BlecCentral {
   async fn disconnect(&self, peer: BlecPeer) {
     let _ = peer.connection.disconnect().await;
   }
+}
+
+/// The Arsu peripherals among `devices`.
+fn arsu_among(devices: Vec<BleDevice>) -> Vec<FoundDevice> {
+  devices
+    .into_iter()
+    .filter(|device| advertises_arsu(&device.services, &device.service_data))
+    .map(|device| FoundDevice {
+      token: token_of(&device.service_data),
+      address: device.address,
+    })
+    .collect()
 }
 
 /// A connection to a peripheral, as a [`ChunkPeer`]. Every operation

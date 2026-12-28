@@ -10,8 +10,8 @@ import { AddAccounts, MoveToGroup } from '.';
 
 import type { EntrySummary } from '@app-types/api';
 
-const work = { id: 'work', name: 'Work' };
-const home = { id: 'home', name: 'Home' };
+const work = { id: 'work', name: 'Work', folded: false };
+const home = { id: 'home', name: 'Home', folded: false };
 
 function entry(id: string, groupId: string | null): EntrySummary {
   return {
@@ -184,7 +184,7 @@ describe('MoveToGroup', () => {
   });
 
   it('lines its rows up with the dialog, and wraps a long group name', async () => {
-    const long = { id: 'long', name: 'x'.repeat(50) };
+    const long = { id: 'long', name: 'x'.repeat(50), folded: false };
     render(() => (
       <MoveToGroup
         entry={entry('alice', null)}

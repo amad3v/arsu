@@ -1,13 +1,13 @@
 import { createRoot, createSignal } from 'solid-js';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { createEntrySections, groupEntries } from './sections';
 
 import type { EntrySummary, Group } from '@app-types/api';
 
 const groups: Group[] = [
-  { id: 'écoles', name: 'Écoles' },
-  { id: 'work', name: 'Work' },
+  { id: 'écoles', name: 'Écoles', folded: false },
+  { id: 'work', name: 'Work', folded: false },
 ];
 
 function item(id: string, groupId: string | null): { entry: EntrySummary } {
@@ -28,6 +28,7 @@ const items = [item('a', 'work'), item('b', null), item('c', 'gone')];
 
 function setup(startOneOpen: boolean, startItems = items, startGroups = groups) {
   return createRoot(() => {
+    const onFolded = vi.fn<(groupIds: readonly string[]) => void>();
     const [searching, setSearching] = createSignal(false);
     const [oneOpen, setOneOpen] = createSignal(startOneOpen);
     const [vault, setVault] = createSignal({ items: startItems, groups: startGroups });
@@ -36,6 +37,7 @@ function setup(startOneOpen: boolean, startItems = items, startGroups = groups) 
       groups: () => vault().groups,
       oneOpen,
       searching,
+      onFolded,
     });
     const shown = () => view.shown().map(({ entry }) => entry.id);
     const open = () =>
@@ -43,7 +45,7 @@ function setup(startOneOpen: boolean, startItems = items, startGroups = groups) 
         .sections()
         .filter(({ value }) => view.openValues().includes(value))
         .map(({ group }) => group.name);
-    return { view, setSearching, setOneOpen, setVault, shown, open };
+    return { view, setSearching, setOneOpen, setVault, shown, open, onFolded };
   });
 }
 
@@ -64,7 +66,10 @@ describe('groupEntries', () => {
   });
 
   it('gives values fit for a DOM id', () => {
-    const { sections } = groupEntries([item('a', 'my bank')], [{ id: 'my bank', name: 'My bank' }]);
+    const { sections } = groupEntries(
+      [item('a', 'my bank')],
+      [{ id: 'my bank', name: 'My bank', folded: false }],
+    );
     expect(sections[0].value).not.toMatch(/\s/);
   });
 });
@@ -116,9 +121,9 @@ describe('createEntrySections', () => {
 });
 
 // A group's id is its lowercased name: a rename gives its accounts a new one.
-const home: Group = { id: 'home', name: 'Home' };
-const work: Group = { id: 'work', name: 'Work' };
-const job: Group = { id: 'job', name: 'Job' };
+const home: Group = { id: 'home', name: 'Home', folded: false };
+const work: Group = { id: 'work', name: 'Work', folded: false };
+const job: Group = { id: 'job', name: 'Job', folded: false };
 const HOME_AND_WORK = [item('h', 'home'), item('w', 'work')];
 
 describe('several sections open', () => {
@@ -230,6 +235,69 @@ describe('one section open', () => {
     setOneOpen(true);
     view.setOpen(['work']);
     setOneOpen(false);
+    expect(open()).toEqual(['Home', 'Work']);
+  });
+});
+
+describe('remembering the folded groups', () => {
+  const folded = (group: Group): Group => ({ ...group, folded: true });
+  const JOB_TOO = [...HOME_AND_WORK, item('j', 'job')];
+
+  /** As the dashboard starts: nothing listed until the vault answers. */
+  function load(oneOpen: boolean, startItems: typeof items, startGroups: Group[]) {
+    const all = setup(oneOpen, [], []);
+    all.setVault({ items: startItems, groups: startGroups });
+    return all;
+  }
+
+  it('starts with the groups folded that were', () => {
+    expect(load(false, HOME_AND_WORK, [folded(home), work]).open()).toEqual(['Work']);
+    expect(load(false, HOME_AND_WORK, [folded(home), folded(work)]).open()).toEqual([]);
+  });
+
+  it('starts with the one group open that was, or none', () => {
+    expect(load(true, JOB_TOO, [folded(home), job, folded(work)]).open()).toEqual(['Job']);
+    expect(load(true, HOME_AND_WORK, [folded(home), folded(work)]).open()).toEqual([]);
+  });
+
+  it('tells which groups are folded at each change', () => {
+    const { view, onFolded } = load(false, HOME_AND_WORK, [home, work]);
+    expect(onFolded).not.toHaveBeenCalled();
+    view.setOpen(['work']);
+    expect(onFolded).toHaveBeenLastCalledWith(['home']);
+    view.setOpen(['home', 'work']);
+    expect(onFolded).toHaveBeenLastCalledWith([]);
+  });
+
+  it('with one open at a time, tells the others once one is chosen', () => {
+    const { view, onFolded } = load(true, JOB_TOO, [home, job, work]);
+    expect(onFolded).not.toHaveBeenCalled();
+    view.setOpen(['work']);
+    expect(onFolded).toHaveBeenLastCalledWith(['home', 'job']);
+    view.setOpen([]);
+    expect(onFolded).toHaveBeenLastCalledWith(['home', 'job', 'work']);
+  });
+
+  it('forgets nothing for a search', () => {
+    const { setSearching, open, onFolded } = load(false, HOME_AND_WORK, [folded(home), work]);
+    onFolded.mockClear();
+    setSearching(true);
+    expect(open()).toEqual(['Home', 'Work']);
+    setSearching(false);
+    expect(open()).toEqual(['Work']);
+    expect(onFolded).not.toHaveBeenCalled();
+  });
+
+  it('keeps a renamed group folded', () => {
+    const { setVault, open } = load(false, HOME_AND_WORK, [home, folded(work)]);
+    setVault({ items: [item('h', 'home'), item('w', 'job')], groups: [home, folded(job)] });
+    expect(open()).toEqual(['Home']);
+  });
+
+  it('trusts the screen over a list read before the last change was saved', () => {
+    const { view, setVault, open } = load(false, HOME_AND_WORK, [folded(home), work]);
+    view.setOpen(['home', 'work']);
+    setVault({ items: [...HOME_AND_WORK], groups: [folded(home), work] });
     expect(open()).toEqual(['Home', 'Work']);
   });
 });

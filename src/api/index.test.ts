@@ -42,6 +42,13 @@ const wrappers: [string, () => Promise<unknown>, string, InvokeArgs | undefined]
   ['unlockVault', () => api.unlockVault('pw'), 'unlock_vault', { masterPassword: 'pw' }],
   ['lockVault', () => api.lockVault(), 'lock_vault', undefined],
   ['isUnlocked', () => api.isUnlocked(), 'is_unlocked', undefined],
+  [
+    'changeMasterPassword',
+    () => api.changeMasterPassword('old', 'new'),
+    'change_master_password',
+    { currentPassword: 'old', newPassword: 'new' },
+  ],
+  ['passwordWait', () => api.passwordWait(), 'password_wait', undefined],
   ['recordActivity', () => api.recordActivity(), 'record_activity', undefined],
   ['deviceCheck', () => api.deviceCheck(), 'device_check', undefined],
   ['answerRootWarning', () => api.answerRootWarning(true), 'answer_root_warning', { accept: true }],
@@ -62,6 +69,12 @@ const wrappers: [string, () => Promise<unknown>, string, InvokeArgs | undefined]
   ['listEntries', () => api.listEntries(), 'list_entries', undefined],
   ['getCurrentCode', () => api.getCurrentCode('id-1'), 'get_current_code', { entryId: 'id-1' }],
   ['copyCode', () => api.copyCode('123456'), 'copy_code', { code: '123456' }],
+  [
+    'copyInvitationCode',
+    () => api.copyInvitationCode('ABCDE-FGHJK'),
+    'copy_invitation_code',
+    { code: 'ABCDE-FGHJK' },
+  ],
   [
     'addEntryFromUri',
     () => api.addEntryFromUri('otpauth://x'),
@@ -95,7 +108,15 @@ const wrappers: [string, () => Promise<unknown>, string, InvokeArgs | undefined]
     'export_to_aegis_file',
     { password: 'pw', withoutGroups: false },
   ],
+  ['findDuplicates', () => api.findDuplicates(), 'find_duplicates', undefined],
+  [
+    'removeDuplicates',
+    () => api.removeDuplicates(['id-1']),
+    'remove_duplicates',
+    { entryIds: ['id-1'] },
+  ],
   ['listGroups', () => api.listGroups(), 'list_groups', undefined],
+  ['foldGroups', () => api.foldGroups(['work']), 'fold_groups', { groupIds: ['work'] }],
   ['createGroup', () => api.createGroup('Work'), 'create_group', { name: 'Work' }],
   [
     'renameGroup',

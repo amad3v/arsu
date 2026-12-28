@@ -70,24 +70,14 @@ impl AppState {
   /// # Errors
   ///
   /// [`AppError::Locked`], [`AppError::WrongPassword`],
-  /// [`AppError::Biometric`] if the sealer refuses, or
+  /// [`AppError::TooManyAttempts`], [`AppError::Biometric`] if the sealer refuses, or
   /// [`AppError::FileWrite`].
   pub fn enable_biometric_unlock(
     &self,
     master_password: &SecretString,
     sealer: &impl KeySealer,
   ) -> Result<(), AppError> {
-    let (salt, kdf_params) = {
-      let mut session = self.session();
-      session.record_activity();
-      let vault = session.unlocked()?;
-      (vault.salt(), vault.kdf_params())
-    };
-    // The slow part, with no lock held.
-    let key = crypto::derive_key(master_password.expose().as_bytes(), &salt, &kdf_params)?;
-    if !self.session().unlocked()?.key_matches(&key) {
-      return Err(AppError::WrongPassword);
-    }
+    let key = self.password_key(master_password, |_| Ok(()))?;
 
     let wrapped = sealer.seal(key.expose_for_sealing())?;
     let slot = SlotFile {

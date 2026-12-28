@@ -34,6 +34,8 @@ export interface Group {
   /** How commands name it. A rename changes it. */
   id: string;
   name: string;
+  /** This device shows it folded. */
+  folded: boolean;
 }
 
 export interface CodeResponse {
@@ -244,7 +246,8 @@ export type AppErrorKind =
   | 'VaultAlreadyExists' // a vault exists already: go to the unlock screen
   | 'VaultInUse' // another instance of the app has the vault open
   | 'WrongPassword' // the master password is wrong (on unlock also: the vault file is damaged)
-  | 'WeakPassword' // a new password is shorter than 12 characters
+  | 'TooManyAttempts' // too many wrong master passwords: wait passwordWait() seconds
+  | 'WeakPassword' // a new password is shorter than 12 characters, or easy to guess: the message says why
   | 'NotAVault' // the vault file is not a vault
   | 'VaultTruncated' // the vault file is cut short
   | 'UnsupportedVaultVersion' // the vault file was written by a newer version of the app
@@ -255,6 +258,7 @@ export type AppErrorKind =
   | 'Encryption' // encryption failed (vault save, or an Aegis export)
   | 'Randomness' // the system random number generator failed
   | 'StorageIo' // reading or writing the vault or settings file failed
+  | 'OldBackupLeft' // the password was changed, but a backup the old one opens could not be deleted
   | 'NoProjectDirs' // the data directory cannot be determined (startup only)
   // Settings
   | 'InvalidSettingsFile' // the settings file is not valid; the defaults are in effect
@@ -263,6 +267,7 @@ export type AppErrorKind =
   // Entries
   | 'EntryNotFound' // no active entry with that id (deleted meanwhile): refresh the list
   | 'InvalidEntryId' // the id is not a UUID: a frontend bug
+  | 'NotADuplicate' // the accounts changed meanwhile: look for duplicates again
   // Groups
   | 'InvalidGroupName' // empty, or longer than 50 characters
   | 'GroupAlreadyExists' // names are unique, ignoring case

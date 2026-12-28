@@ -26,6 +26,9 @@ vi.mock('@cpt/qr-scanner', () => ({
 const thisDevice = { id: 'aa'.repeat(32), name: 'Pixel', fingerprint: 'AAAA', addedAt: 1 };
 const computer = { id: 'bb'.repeat(32), name: 'Computer', fingerprint: 'BBBB', addedAt: 2 };
 const invitation = { qrSvg: '<svg/>', code: 'ABCDE-FGHJK', expiresAt: 1_760_000_900 };
+/** Finds the invitation's code, whose groups are elements of their own. */
+const isCode = (_: string, element: Element | null) =>
+  element?.tagName === 'CODE' && element.textContent === invitation.code;
 
 /**
  * The page's commands, with events, and stopping Bluetooth answered: the
@@ -81,7 +84,7 @@ describe('the sync page on a phone', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Pair a new device' }));
 
-    expect(await screen.findByText('ABCDE-FGHJK')).toBeTruthy();
+    expect(await screen.findByText(isCode)).toBeTruthy();
     expect(calls.map((call) => call.cmd)).toEqual(['get_sync_overview', 'start_bluetooth_pairing']);
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     await waitFor(() =>
@@ -109,7 +112,7 @@ describe('the sync page on a phone', () => {
     });
     render(() => <SyncDialog open onClose={vi.fn()} onSynced={vi.fn()} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Pair a new device' }));
-    expect(await screen.findByText('ABCDE-FGHJK')).toBeTruthy();
+    expect(await screen.findByText(isCode)).toBeTruthy();
 
     await emit('sync-session', {
       kind: 'failed',
@@ -124,7 +127,7 @@ describe('the sync page on a phone', () => {
     });
     expect(within(sheet).getByText(/cannot wait/)).toBeTruthy();
     // The invitation stays, for a join file.
-    expect(screen.getByText('ABCDE-FGHJK')).toBeTruthy();
+    expect(screen.getByText(isCode)).toBeTruthy();
   });
 
   it('scans an invitation with the camera, then asks before pairing', async () => {

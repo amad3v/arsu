@@ -85,6 +85,66 @@ async fn a_central_has_connected_so_its_session_has_started() {
   assert_eq!(Idle::started().next(silence()).await, None);
 }
 
+// ---- how long a scan lasts ---------------------------------------------------
+
+/// How long `search` still lasts.
+async fn lasts(search: &Search) -> Duration {
+  let start = Instant::now();
+  search.over().await;
+  start.elapsed()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_search_that_finds_nothing_takes_its_whole_time() {
+  assert_eq!(lasts(&Search::to_sync()).await, SCAN_TIME);
+  assert_eq!(
+    lasts(&Search::inviting([1; TOKEN_LEN])).await,
+    PAIRING_SCAN_TIME
+  );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_device_waiting_to_sync_leaves_a_moment_for_others() {
+  let mut search = Search::to_sync();
+  search.heard(&device("A", None));
+  tokio::time::sleep(OTHERS_TIME / 2).await;
+  // Heard again, or another: neither starts the moment over.
+  search.heard(&device("A", None));
+  search.heard(&device("B", None));
+
+  assert_eq!(lasts(&search).await, OTHERS_TIME / 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_device_found_late_does_not_prolong_the_search() {
+  let mut search = Search::to_sync();
+  let left = OTHERS_TIME / 4;
+  tokio::time::sleep(SCAN_TIME.saturating_sub(left)).await;
+  search.heard(&device("A", None));
+
+  assert_eq!(lasts(&search).await, left);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_inviting_device_ends_the_search_at_once() {
+  let mut search = Search::inviting([1; TOKEN_LEN]);
+  search.heard(&device("A", None));
+  search.heard(&device("B", Some([2; TOKEN_LEN])));
+  assert_eq!(lasts(&search).await, PAIRING_SCAN_TIME);
+
+  let mut search = Search::inviting([1; TOKEN_LEN]);
+  search.heard(&device("C", Some([1; TOKEN_LEN])));
+  assert_eq!(lasts(&search).await, Duration::ZERO);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_device_waiting_to_pair_does_not_end_a_search_to_sync() {
+  let mut search = Search::to_sync();
+  search.heard(&device("A", Some([1; TOKEN_LEN])));
+
+  assert_eq!(lasts(&search).await, SCAN_TIME);
+}
+
 // ---- the central -------------------------------------------------------------
 
 /// A central that finds `found` and connects through one in-memory wire.
@@ -109,7 +169,7 @@ impl FakeCentral {
 impl Central for FakeCentral {
   type Peer = Wire;
 
-  fn scan(&self, _duration: Duration) -> impl Future<Output = Result<Vec<FoundDevice>, AppError>> {
+  fn scan(&self, _search: Search) -> impl Future<Output = Result<Vec<FoundDevice>, AppError>> {
     *self.scans.lock().unwrap() += 1;
     std::future::ready(Ok(self.found.clone()))
   }

@@ -42,6 +42,7 @@ describe('SettingsMenu', () => {
     expect([...rows].map((row) => row.textContent || row.getAttribute('role'))).toEqual([
       'Lock when idle for10 minutes',
       'Clear copied codes after10 seconds',
+      'Change master password…',
       'separator',
       'Select themeSystem',
       'separator',
@@ -49,6 +50,18 @@ describe('SettingsMenu', () => {
     ]);
     // The values are in the submenus, not listed flat in the one menu.
     expect(screen.queryAllByRole('menuitemradio')).toHaveLength(0);
+  });
+
+  it('changes the master password', async () => {
+    const menu = await openSettings();
+    // The keyboard, as jsdom has no pointer to highlight an item with.
+    const item = await screen.findByRole('menuitem', { name: 'Change master password…' });
+    await waitFor(() => {
+      if (item.dataset.highlighted === undefined) fireEvent.keyDown(menu, { key: 'ArrowDown' });
+      expect(item.dataset.highlighted).toBeDefined();
+    });
+    fireEvent.keyDown(menu, { key: 'Enter' });
+    expect(await screen.findByLabelText('Current password', { selector: 'input' })).toBeTruthy();
   });
 
   it('opens a submenu of values, highlighting only the item under the pointer', async () => {

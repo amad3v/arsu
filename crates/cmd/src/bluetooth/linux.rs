@@ -3,12 +3,12 @@
 
 use std::sync::Arc;
 
-use ble_linux::{Address, Advertised, GattServer, scan};
+use ble_linux::{Address, Advertised, Found, GattServer, Scan};
 use tauri::{AppHandle, Manager};
 use tokio::sync::OwnedMutexGuard;
 use vault_sync::gatt::Advertising;
 
-use super::{Bluetooth, Central, FoundDevice, Idle, Peripheral};
+use super::{Bluetooth, Central, FoundDevice, Idle, Peripheral, Search};
 use crate::{error::AppError, state::ChunkPeer};
 
 /// Arsu's GATT service, registered by the first session that needs it.
@@ -54,8 +54,17 @@ impl Peripheral for BluezPeripheral {
     Ok(PeripheralPeer {
       server,
       idle: Idle::waiting(),
-      _advertised: advertised,
+      advertised,
     })
+  }
+}
+
+impl From<Found> for FoundDevice {
+  fn from(device: Found) -> Self {
+    Self {
+      address: device.address.to_string(),
+      token: device.token,
+    }
   }
 }
 
@@ -65,17 +74,19 @@ pub struct BluezCentral;
 impl Central for BluezCentral {
   type Peer = CentralPeer;
 
-  async fn scan(&self, duration: std::time::Duration) -> Result<Vec<FoundDevice>, AppError> {
-    let found = scan(duration).await.map_err(AppError::Bluetooth)?;
-    Ok(
-      found
-        .into_iter()
-        .map(|device| FoundDevice {
-          address: device.address.to_string(),
-          token: device.token,
-        })
-        .collect(),
-    )
+  async fn scan(&self, mut search: Search) -> Result<Vec<FoundDevice>, AppError> {
+    let mut scan = Scan::start().await.map_err(AppError::Bluetooth)?;
+    loop {
+      tokio::select! {
+        heard = scan.next() => match heard.map_err(AppError::Bluetooth)? {
+          Some(device) => search.heard(&device.into()),
+          None => break,
+        },
+        () = search.over() => break,
+      }
+    }
+    let found = scan.finish().await.map_err(AppError::Bluetooth)?;
+    Ok(found.into_iter().map(FoundDevice::from).collect())
   }
 
   async fn connect(&self, address: &str) -> Result<(CentralPeer, usize), AppError> {
@@ -123,12 +134,20 @@ impl ChunkPeer for CentralPeer {
 pub struct PeripheralPeer<'server> {
   server: &'server mut GattServer,
   idle: Idle,
-  _advertised: Advertised,
+  advertised: Advertised,
 }
 
 impl ChunkPeer for PeripheralPeer<'_> {
   async fn next_chunk(&mut self) -> Option<(Vec<u8>, usize)> {
-    let (chunk, mtu) = self.idle.next(self.server.next_chunk()).await?;
+    let waiting = !self.idle.has_started();
+    let chunk = async {
+      tokio::select! {
+        biased;
+        chunk = self.server.next_chunk() => chunk,
+        never = self.advertised.keep_visible(), if waiting => match never {},
+      }
+    };
+    let (chunk, mtu) = self.idle.next(chunk).await?;
     Some((chunk, usize::from(mtu)))
   }
 

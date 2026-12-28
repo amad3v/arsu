@@ -40,14 +40,18 @@ fn arsu_is_recognised_by_its_service_or_by_its_service_data() {
   let other = Uuid::from_u128(1);
   let no_data: HashMap<Uuid, Vec<u8>> = HashMap::new();
 
-  // Waiting to sync: the service list.
+  // Waiting to sync, up to Arsu 2.1: the service list.
   assert!(advertises_arsu(&[SERVICE_UUID], &no_data));
   assert!(advertises_arsu(&[other, SERVICE_UUID], &no_data));
-  // Waiting to pair: the token, in the service's data.
-  assert!(advertises_arsu(
-    &[],
-    &HashMap::from([(SERVICE_UUID, vec![7; 8])])
-  ));
+  // The service's data, and only a token means pairing.
+  for (advertising, token) in [
+    (Advertising::Sync, None),
+    (Advertising::Pairing([7; 8]), Some([7; 8])),
+  ] {
+    let data = HashMap::from([(SERVICE_UUID, advertising.service_data())]);
+    assert!(advertises_arsu(&[], &data));
+    assert_eq!(token_of(&data), token);
+  }
   // Anything else.
   assert!(!advertises_arsu(
     &[other],

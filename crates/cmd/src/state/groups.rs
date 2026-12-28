@@ -1,6 +1,8 @@
 //! Account groups: creating, renaming and deleting them, and moving
 //! accounts between them.
 
+use std::collections::BTreeSet;
+
 use crypto::MasterKey;
 use storage::VaultStorage;
 use uuid::Uuid;
@@ -20,19 +22,38 @@ impl AppState {
   ///
   /// [`AppError::Locked`].
   pub fn list_groups(&self) -> Result<Vec<GroupSummary>, AppError> {
+    let session = self.session();
+    let payload = &session.unlocked()?.payload;
     Ok(
-      self
-        .session()
-        .unlocked()?
-        .payload
+      payload
         .groups
         .iter()
         .map(|(id, name)| GroupSummary {
           id: id.to_owned(),
           name: name.to_owned(),
+          folded: payload.folded_groups.contains(id),
         })
         .collect(),
     )
+  }
+
+  /// Remembers which groups this device shows folded: these, and no other.
+  ///
+  /// # Errors
+  ///
+  /// [`AppError::Locked`], or an error if the vault cannot be saved.
+  pub fn fold_groups(&self, ids: &[String]) -> Result<(), AppError> {
+    let storage = self.storage()?;
+    let mut session = self.session();
+    let folded = &session.unlocked()?.payload.folded_groups;
+    if folded.iter().eq(ids.iter().collect::<BTreeSet<_>>()) {
+      return Ok(());
+    }
+    // Not an edit worth a backup.
+    session.commit(&storage, VaultStorage::save_without_rotation, |payload| {
+      payload.fold_groups(ids.iter().map(String::as_str));
+      Ok(())
+    })
   }
 
   /// Creates a group. Returns its id.
@@ -68,7 +89,8 @@ impl AppState {
   ///
   /// # Errors
   ///
-  /// [`AppError::WrongPassword`], or as [`Self::create_group`].
+  /// [`AppError::WrongPassword`], [`AppError::TooManyAttempts`], or as
+  /// [`Self::create_group`].
   pub fn delete_group_and_entries(
     &self,
     id: &str,
@@ -118,7 +140,7 @@ impl AppState {
   }
 
   /// One change by the user, saved whole or not at all.
-  fn change_vault<T>(
+  pub(super) fn change_vault<T>(
     &self,
     change: impl FnOnce(&mut VaultPayload, u64) -> Result<T, AppError>,
   ) -> Result<T, AppError> {
@@ -177,6 +199,45 @@ mod tests {
       ("work", "Work")
     );
     assert_eq!(group_ids(&fixture), [Some("work".to_owned()), None]);
+  }
+
+  fn folded(fixture: &Fixture) -> Vec<String> {
+    let groups = fixture.state.list_groups().unwrap();
+    let folded = groups.into_iter().filter(|group| group.folded);
+    folded.map(|group| group.id).collect()
+  }
+
+  #[test]
+  fn folded_groups_survive_a_lock_and_a_restart() {
+    let (fixture, _) = grouped();
+    fixture.state.create_group("Home").unwrap();
+    assert!(folded(&fixture).is_empty());
+
+    fixture.state.fold_groups(&["work".to_owned()]).unwrap();
+    fixture.state.lock_vault();
+    fixture.state.unlock_vault(&secret(PASSWORD)).unwrap();
+    assert_eq!(folded(&fixture), ["work"]);
+
+    let fixture = fixture.restart();
+    fixture.state.unlock_vault(&secret(PASSWORD)).unwrap();
+    assert_eq!(folded(&fixture), ["work"]);
+    fixture.state.fold_groups(&[]).unwrap();
+    assert!(folded(&fixture).is_empty());
+  }
+
+  #[test]
+  fn folding_a_group_is_no_edit() {
+    let (fixture, _) = grouped();
+    let vault = fixture.state.paths.vault().to_owned();
+    let backup = vault.with_added_extension("bak.1");
+    let before = std::fs::read(&backup).unwrap();
+
+    fixture.state.fold_groups(&["work".to_owned()]).unwrap();
+    assert_eq!(std::fs::read(&backup).unwrap(), before);
+
+    let saved = std::fs::read(&vault).unwrap();
+    fixture.state.fold_groups(&["work".to_owned()]).unwrap();
+    assert_eq!(std::fs::read(&vault).unwrap(), saved, "nothing to save");
   }
 
   #[test]

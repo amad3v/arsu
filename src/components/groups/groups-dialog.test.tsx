@@ -14,8 +14,8 @@ import type { EntrySummary, Group } from '@app-types/api';
 import type { CommandHandler } from '@cpt/testing/ipc';
 
 const groups: Group[] = [
-  { id: 'work', name: 'Work' },
-  { id: 'empty', name: 'Empty' },
+  { id: 'work', name: 'Work', folded: false },
+  { id: 'empty', name: 'Empty', folded: false },
 ];
 const alice: EntrySummary = {
   id: 'a',
@@ -330,7 +330,7 @@ describe('GroupsDialog, renaming', () => {
       const saved = deferred<string>();
       mockCommands({ rename_group: () => saved.promise });
       const [open, setOpen] = createSignal(true);
-      const [list, setList] = createSignal<Group[]>([{ id: 'work', name: 'Work' }]);
+      const [list, setList] = createSignal<Group[]>([{ id: 'work', name: 'Work', folded: false }]);
       const onChanged = vi.fn();
       render(() => (
         <GroupsDialog
@@ -353,7 +353,7 @@ describe('GroupsDialog, renaming', () => {
       await waitFor(() => expect(onChanged).toHaveBeenCalledOnce());
       if (closed === 'after') await close();
       // The refreshed list arrives only now.
-      setList([{ id: 'job', name: 'Job' }]);
+      setList([{ id: 'job', name: 'Job', folded: false }]);
       setOpen(true);
 
       const button = await screen.findByRole('button', { name: 'Rename Job' });
@@ -380,7 +380,9 @@ describe('GroupsDialog, renaming', () => {
       await settle();
       setList(
         'groups',
-        reconcile(byName([{ id: 'empty', name: 'Empty' }, { ...renamed }]), { key: 'id' }),
+        reconcile(byName([{ id: 'empty', name: 'Empty', folded: false }, { ...renamed }]), {
+          key: 'id',
+        }),
       );
     };
     render(() => (
@@ -401,7 +403,7 @@ describe('GroupsDialog, renaming', () => {
     waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name })));
 
   it('focuses the name, selected', async () => {
-    await renderRefreshing({ id: 'work', name: 'Work' });
+    await renderRefreshing({ id: 'work', name: 'Work', folded: false });
     const field = screen.getByLabelText<HTMLInputElement>('New name for Work');
 
     await waitFor(() => expect(document.activeElement).toBe(field));
@@ -409,7 +411,7 @@ describe('GroupsDialog, renaming', () => {
   });
 
   it('returns focus to the Rename button on Cancel', async () => {
-    await renderRefreshing({ id: 'work', name: 'Work' });
+    await renderRefreshing({ id: 'work', name: 'Work', folded: false });
     await settle();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
@@ -417,8 +419,8 @@ describe('GroupsDialog, renaming', () => {
   });
 
   it.each([
-    ['with a new id', { id: 'job', name: 'Job' }],
-    ['with only the case changed', { id: 'work', name: 'WORK' }],
+    ['with a new id', { id: 'job', name: 'Job', folded: false }],
+    ['with only the case changed', { id: 'work', name: 'WORK', folded: false }],
   ])('returns focus to the Rename button after a save %s', async (_, renamed) => {
     await renderRefreshing(renamed);
     fireEvent.input(screen.getByLabelText('New name for Work'), {

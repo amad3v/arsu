@@ -4,6 +4,7 @@ import { unlockVault, unlockWithBiometric } from '@api';
 import { errorMessage, isAppError } from '@api/lib';
 import { createBiometricOffer, NO_BIOMETRICS, readBiometricStatus } from '@cpt/biometric';
 import { PasswordField } from '@cpt/password-field';
+import { createPasswordWait } from '@cpt/password-wait';
 import { isTouchUi } from '@cpt/touch-ui';
 
 import { AuthShell } from './auth-shell';
@@ -39,6 +40,7 @@ export const UnlockScreen: Component<UnlockScreenProps> = (props) => {
   // The user chose the password over the fingerprint, or it can't be used.
   const [passwordChosen, setPasswordChosen] = createSignal(false);
   const offer = createBiometricOffer();
+  const wait = createPasswordWait();
   let input: HTMLInputElement | undefined;
   let root: HTMLDivElement | undefined;
   let unlockButton: HTMLButtonElement | undefined;
@@ -108,6 +110,8 @@ export const UnlockScreen: Component<UnlockScreenProps> = (props) => {
     // interface (the one with biometric unlock) focuses once it knows.
     if (!TOUCH_UI) input?.focus();
     void startBiometrics();
+    // Closing the app doesn't end a wait.
+    void wait.refresh();
 
     // Back from another app, still locked: ask again.
     const onVisible = () => {
@@ -130,7 +134,7 @@ export const UnlockScreen: Component<UnlockScreenProps> = (props) => {
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
-    if (busy() || password() === '') return;
+    if (busy() || wait.waiting() || password() === '') return;
 
     setBusy(true);
     setPasswordError(null);
@@ -140,6 +144,7 @@ export const UnlockScreen: Component<UnlockScreenProps> = (props) => {
       await offer.offer(password());
       finish();
     } catch (err) {
+      if (wait.onFailure(err)) return;
       if (isAppError(err, 'WrongPassword')) {
         setPasswordError('Incorrect password.');
         input?.focus();
@@ -220,7 +225,7 @@ export const UnlockScreen: Component<UnlockScreenProps> = (props) => {
               setPassword(value);
               setPasswordError(null);
             }}
-            error={passwordError()}
+            error={wait.message() ?? passwordError()}
             autocomplete={'current-password'}
             capsLockHint
             required
@@ -239,10 +244,10 @@ export const UnlockScreen: Component<UnlockScreenProps> = (props) => {
               unlockButton = element;
             }}
             class={'btn-primary w-full'}
-            disabled={busy() || password() === ''}
+            disabled={busy() || wait.waiting() || password() === ''}
             type={'submit'}
           >
-            {busy() ? 'Unlocking…' : 'Unlock'}
+            {busy() ? 'Unlocking…' : wait.buttonLabel('Unlock')}
           </button>
 
           <Show when={biometricReady()}>

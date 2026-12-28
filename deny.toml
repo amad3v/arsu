@@ -11,6 +11,13 @@ targets = ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"]
 # Vulnerable and unsound crates fail at any depth, and so do yanked versions.
 # Unmaintained crates fail when the workspace depends on them directly; the
 # transitive ones can only be replaced upstream in Tauri.
+ignore = [
+  # zbus 5: a message with an unknown header field cuts a program off from D-Bus.
+  # Only the single-instance plugin uses it here: at worst, a second launch no
+  # longer brings the open window forward. Fixed in zbus 6.9, which no stable
+  # release of the plugin uses yet: remove this once one does.
+  { id = "RUSTSEC-2026-0724", reason = "no stable tauri-plugin-single-instance uses zbus 6.9" },
+]
 unmaintained = "workspace"
 yanked = "deny"
 

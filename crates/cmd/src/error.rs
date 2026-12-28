@@ -10,7 +10,12 @@
 //! - `message` is for people: the error followed by its causes. None of
 //!   the errors ever carries a secret, so it is safe to show as-is.
 
-use std::{error::Error, io, iter, path::PathBuf, time::SystemTimeError};
+use std::{
+  error::Error,
+  io, iter,
+  path::PathBuf,
+  time::{Duration, SystemTimeError},
+};
 
 use serde::{Serialize, Serializer, ser::SerializeStruct};
 
@@ -19,11 +24,12 @@ use interop::InteropError;
 use otp::OtpError;
 use qr::QrError;
 use storage::{InvalidSetting, StorageError};
-use vault_core::{GroupError, VaultCoreError};
+use vault_core::{GroupError, NotADuplicate, VaultCoreError};
 use vault_sync::{
   devices::DeviceSetError, file::FileError, gatt::LinkError, identity::IdentityError,
   invitation::InvitationError, protocol::ProtocolError, session::SessionError,
 };
+use zxcvbn::feedback::Warning;
 
 use crate::{
   biometric::SealError, clipboard::ClipboardError, diagnostics::Severity,
@@ -53,13 +59,22 @@ pub enum AppError {
   Locked,
   #[error("incorrect password")]
   WrongPassword,
+  /// Holds how long is left to wait.
+  #[error("too many wrong passwords: try again in {}", minutes(*.0))]
+  TooManyAttempts(Duration),
   #[error("the password must be at least {min} characters long", min = MIN_PASSWORD_CHARS)]
   WeakPassword,
+  /// Long enough, but among the first an attacker would try. Holds why, if
+  /// the estimator says: one of its fixed sentences, never the password.
+  #[error("{} Use a few unrelated words instead.", why_guessable(.0.as_ref()))]
+  GuessablePassword(Option<Warning>),
   #[error("the entry does not exist")]
   EntryNotFound,
   /// A group cannot be created, renamed or found.
   #[error(transparent)]
   Group(#[from] GroupError),
+  #[error(transparent)]
+  Duplicate(#[from] NotADuplicate),
   #[error("'{0}' is not a valid entry id")]
   InvalidEntryId(String),
   #[error("a code to copy must be 6 to 8 digits")]
@@ -192,6 +207,7 @@ pub enum AppErrorKind {
   VaultAlreadyExists,
   VaultInUse,
   WrongPassword,
+  TooManyAttempts,
   WeakPassword,
   NotAVault,
   VaultTruncated,
@@ -203,6 +219,7 @@ pub enum AppErrorKind {
   Encryption,
   Randomness,
   StorageIo,
+  OldBackupLeft,
   NoProjectDirs,
   // Settings.
   InvalidSettingsFile,
@@ -211,6 +228,7 @@ pub enum AppErrorKind {
   // Entries.
   EntryNotFound,
   InvalidEntryId,
+  NotADuplicate,
   // Groups.
   InvalidGroupName,
   GroupAlreadyExists,
@@ -315,11 +333,13 @@ impl AppErrorKind {
       | Self::VaultNotFound
       | Self::VaultAlreadyExists
       | Self::WrongPassword
+      | Self::TooManyAttempts
       | Self::WeakPassword
       | Self::InvalidAutoLockMinutes
       | Self::InvalidClipboardClearSeconds
       | Self::EntryNotFound
       | Self::InvalidEntryId
+      | Self::NotADuplicate
       | Self::InvalidGroupName
       | Self::GroupAlreadyExists
       | Self::GroupNotFound
@@ -393,6 +413,7 @@ impl AppErrorKind {
       | Self::UnsupportedKdfParams
       | Self::KeyDerivation
       | Self::StorageIo
+      | Self::OldBackupLeft
       | Self::QrEncode
       | Self::Clipboard
       | Self::FileRead
@@ -436,9 +457,11 @@ impl AppError {
       }
       Self::Locked => AppErrorKind::Locked,
       Self::WrongPassword => AppErrorKind::WrongPassword,
-      Self::WeakPassword => AppErrorKind::WeakPassword,
+      Self::TooManyAttempts(_) => AppErrorKind::TooManyAttempts,
+      Self::WeakPassword | Self::GuessablePassword(_) => AppErrorKind::WeakPassword,
       Self::EntryNotFound => AppErrorKind::EntryNotFound,
       Self::InvalidEntryId(_) => AppErrorKind::InvalidEntryId,
+      Self::Duplicate(NotADuplicate) => AppErrorKind::NotADuplicate,
       Self::Group(GroupError::InvalidName) => AppErrorKind::InvalidGroupName,
       Self::Group(GroupError::AlreadyExists) => AppErrorKind::GroupAlreadyExists,
       Self::Group(GroupError::NotFound) => AppErrorKind::GroupNotFound,
@@ -531,6 +554,21 @@ impl Serialize for AppError {
   }
 }
 
+/// `wait`, rounded up to whole minutes.
+fn minutes(wait: Duration) -> String {
+  match wait.as_secs().div_ceil(60) {
+    0 | 1 => "1 minute".to_owned(),
+    minutes => format!("{minutes} minutes"),
+  }
+}
+
+fn why_guessable(warning: Option<&Warning>) -> String {
+  warning.map_or_else(
+    || "This password is easy to guess.".to_owned(),
+    ToString::to_string,
+  )
+}
+
 fn invitation_kind(error: InvitationError) -> AppErrorKind {
   match error {
     InvitationError::NotAnInvitation => AppErrorKind::NotAnInvitation,
@@ -591,6 +629,7 @@ fn storage_kind(error: &StorageError) -> AppErrorKind {
     StorageError::InUse(_) => AppErrorKind::VaultInUse,
     StorageError::NoProjectDirs => AppErrorKind::NoProjectDirs,
     StorageError::Io { .. } => AppErrorKind::StorageIo,
+    StorageError::OldBackup { .. } => AppErrorKind::OldBackupLeft,
     StorageError::Crypto(error) => crypto_kind(error),
     StorageError::VaultCore(error) => vault_kind(error),
     StorageError::Settings { .. } => AppErrorKind::InvalidSettingsFile,

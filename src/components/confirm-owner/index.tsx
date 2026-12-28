@@ -3,6 +3,7 @@ import { createSignal, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { errorMessage, isAppError } from '@api/lib';
 import { NO_BIOMETRICS, readBiometricStatus } from '@cpt/biometric';
 import { PasswordField } from '@cpt/password-field';
+import { createPasswordWait } from '@cpt/password-wait';
 import { isTouchUi } from '@cpt/touch-ui';
 
 import type { BiometricStatus } from '@app-types/api';
@@ -90,6 +91,7 @@ export const ConfirmOwner: Component<ConfirmOwnerProps> = (props) => {
   const [passwordError, setPasswordError] = createSignal<string | null>(null);
   const [error, setError] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal(false);
+  const wait = createPasswordWait();
   // Read once: a form keeps the way in it started with.
   const wayIn = untrack(() => props.wayIn) ?? createWayIn();
   let passwordInput: HTMLInputElement | undefined;
@@ -131,6 +133,7 @@ export const ConfirmOwner: Component<ConfirmOwnerProps> = (props) => {
 
   const withPassword = () =>
     run(checkPassword, (err) => {
+      if (wait.onFailure(err)) return;
       if (isAppError(err, 'WrongPassword')) {
         setPasswordError('Incorrect password.');
         passwordInput?.focus();
@@ -199,7 +202,7 @@ export const ConfirmOwner: Component<ConfirmOwnerProps> = (props) => {
           noValidate
           onSubmit={(event) => {
             event.preventDefault();
-            if (password() !== '') void withPassword();
+            if (password() !== '' && !wait.waiting()) void withPassword();
           }}
         >
           <PasswordField
@@ -214,7 +217,7 @@ export const ConfirmOwner: Component<ConfirmOwnerProps> = (props) => {
               setPassword(value);
               setPasswordError(null);
             }}
-            error={passwordError()}
+            error={wait.message() ?? passwordError()}
             autocomplete={'current-password'}
             capsLockHint
             required
@@ -222,10 +225,10 @@ export const ConfirmOwner: Component<ConfirmOwnerProps> = (props) => {
           {errorAlert()}
           <button
             class={`${buttonClass()} w-full`}
-            disabled={busy() || password() === ''}
+            disabled={busy() || wait.waiting() || password() === ''}
             type={'submit'}
           >
-            {busy() ? 'Checking password…' : props.label}
+            {busy() ? 'Checking password…' : wait.buttonLabel(props.label)}
           </button>
         </form>
       </Show>

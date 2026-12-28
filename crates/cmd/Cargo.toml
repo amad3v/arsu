@@ -30,6 +30,7 @@ tokio = { workspace = true, features = ["macros", "time"] }
 uuid = { workspace = true }
 zeroize = { workspace = true }
 zip = { workspace = true }
+zxcvbn = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 arboard = { workspace = true }

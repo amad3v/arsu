@@ -6,8 +6,8 @@ import { createEntrySections, EntryGroups } from '.';
 
 import type { EntrySummary, Group } from '@app-types/api';
 
-const work: Group = { id: 'work', name: 'Work' };
-const home: Group = { id: 'home', name: 'Home' };
+const work: Group = { id: 'work', name: 'Work', folded: false };
+const home: Group = { id: 'home', name: 'Home', folded: false };
 
 function item(id: string, groupId: string | null): { entry: EntrySummary } {
   return {
@@ -33,6 +33,7 @@ function setup(startItems: { entry: EntrySummary }[], groups: Group[], oneOpen =
       groups: () => groups,
       oneOpen: () => oneOpen,
       searching,
+      onFolded: () => undefined,
     });
     reveal = view.reveal;
     return (

@@ -21,7 +21,7 @@ const alice: EntrySummary = {
 it('is a sheet in the touch interface, with finger-sized rows', async () => {
   render(() => (
     <AddAccounts
-      group={{ id: 'work', name: 'Work' }}
+      group={{ id: 'work', name: 'Work', folded: false }}
       entries={[alice]}
       onClose={vi.fn()}
       onMoved={vi.fn()}

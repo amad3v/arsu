@@ -32,7 +32,11 @@ describe('UnlockScreen with biometric unlock', () => {
     render(() => <UnlockScreen onDone={onDone} />);
 
     await waitFor(() => expect(onDone).toHaveBeenCalledOnce());
-    expect(calls.map((call) => call.cmd)).toEqual(['biometric_status', 'unlock_with_biometric']);
+    expect(calls.map((call) => call.cmd)).toEqual([
+      'biometric_status',
+      'password_wait',
+      'unlock_with_biometric',
+    ]);
   });
 
   it('keeps the password usable while the fingerprint prompt goes unanswered', async () => {

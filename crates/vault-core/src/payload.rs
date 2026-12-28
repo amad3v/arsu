@@ -1,5 +1,7 @@
 //! The decrypted contents of a vault.
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -37,6 +39,10 @@ pub struct VaultPayload {
   pub sync: SyncState,
   /// The account groups.
   pub groups: Groups,
+  /// The keys of the groups this device shows folded. In the vault, as a
+  /// key is a group's name, but not an edit, and never synced. A version
+  /// that doesn't know it drops it when it saves.
+  pub folded_groups: BTreeSet<String>,
 }
 
 /// A deleted entry, reduced to what sync needs: which entry, and when it
@@ -78,6 +84,7 @@ impl VaultPayload {
       tombstones: Vec::new(),
       sync: SyncState::default(),
       groups: Groups::default(),
+      folded_groups: BTreeSet::new(),
     }
   }
 
@@ -127,6 +134,15 @@ impl VaultPayload {
     true
   }
 
+  /// Folds these groups, those that exist, and unfolds the others.
+  pub fn fold_groups<'a>(&mut self, keys: impl IntoIterator<Item = &'a str>) {
+    self.folded_groups = keys
+      .into_iter()
+      .filter(|key| self.groups.contains(key))
+      .map(str::to_owned)
+      .collect();
+  }
+
   /// Renames a group, its accounts following. Returns its new key.
   ///
   /// # Errors
@@ -136,6 +152,9 @@ impl VaultPayload {
     let new_key = self.groups.rename(key, name, now)?;
     if new_key != key {
       self.regroup(key, Some(&new_key), now);
+      if self.folded_groups.remove(key) {
+        self.folded_groups.insert(new_key.clone());
+      }
     }
     Ok(new_key)
   }
@@ -147,6 +166,7 @@ impl VaultPayload {
   /// [`GroupError::NotFound`].
   pub fn delete_group(&mut self, key: &str, now: u64) -> Result<(), GroupError> {
     self.groups.delete(key, now)?;
+    self.folded_groups.remove(key);
     self.regroup(key, None, now);
     Ok(())
   }
@@ -158,6 +178,7 @@ impl VaultPayload {
   /// [`GroupError::NotFound`].
   pub fn delete_group_and_entries(&mut self, key: &str, now: u64) -> Result<(), GroupError> {
     self.groups.delete(key, now)?;
+    self.folded_groups.remove(key);
     let ids: Vec<Uuid> = self
       .entries
       .iter()
@@ -227,6 +248,8 @@ struct LegacyPayload {
   sync: SyncState,
   #[serde(default)]
   groups: Groups,
+  #[serde(default)]
+  folded_groups: BTreeSet<String>,
 }
 
 /// An [`Entry`] as read, with the `deleted_at` that older payloads may
@@ -258,6 +281,7 @@ impl From<LegacyPayload> for VaultPayload {
       tombstones: legacy.tombstones,
       sync: legacy.sync,
       groups: legacy.groups,
+      folded_groups: legacy.folded_groups,
     };
     for entry in legacy.entries {
       match entry.deleted_at {
@@ -602,7 +626,7 @@ mod tests {
     let bytes = payload.to_bytes().unwrap();
     let mut value: ciborium::Value = ciborium::from_reader(bytes.as_slice()).unwrap();
     let fields = value.as_map_mut().unwrap();
-    fields.retain(|(key, _)| key.as_text() != Some("groups"));
+    fields.retain(|(key, _)| !matches!(key.as_text(), Some("groups" | "folded_groups")));
     for (key, entries) in fields {
       if key.as_text() == Some("entries") {
         for entry in entries.as_array_mut().unwrap() {
@@ -659,6 +683,38 @@ mod tests {
     assert_eq!(entry.group.as_deref(), Some("job"));
     assert_eq!(entry.updated_at, 9);
     assert_eq!(payload.entries[1].group, None);
+  }
+
+  fn folded(payload: &VaultPayload) -> Vec<&str> {
+    payload.folded_groups.iter().map(String::as_str).collect()
+  }
+
+  #[test]
+  fn folded_groups_follow_a_rename_and_go_with_the_group() {
+    let (mut payload, _) = grouped_payload();
+    payload.groups.create("Home", 1).unwrap();
+    payload.fold_groups(["work", "home", "unknown"]);
+    assert_eq!(folded(&payload), ["home", "work"]);
+
+    payload.rename_group("work", "Job", 9).unwrap();
+    assert_eq!(folded(&payload), ["home", "job"]);
+    payload.delete_group("home", 9).unwrap();
+    payload.groups.create("Home", 10).unwrap();
+    assert_eq!(folded(&payload), ["job"], "a new group is open");
+    payload.delete_group_and_entries("job", 11).unwrap();
+    payload.groups.create("Job", 12).unwrap();
+    assert!(folded(&payload).is_empty());
+  }
+
+  #[test]
+  fn folded_groups_round_trip_and_older_vaults_have_none() {
+    let (mut payload, _) = grouped_payload();
+    payload.fold_groups(["work"]);
+    let read = VaultPayload::from_bytes(&payload.to_bytes().unwrap()).unwrap();
+    assert_eq!(folded(&read), ["work"]);
+
+    let read = VaultPayload::from_bytes(&as_version_2(&payload)).unwrap();
+    assert!(folded(&read).is_empty());
   }
 
   #[test]

@@ -137,8 +137,8 @@ function mockGrouped(move?: (groupId: string | null) => unknown) {
     list_entries: () =>
       entries.map((entry) => (entry.id === 'aws' ? { ...entry, groupId: awsGroup } : entry)),
     list_groups: () => [
-      { id: 'work', name: 'Work' },
-      { id: 'home', name: 'Home' },
+      { id: 'work', name: 'Work', folded: false },
+      { id: 'home', name: 'Home', folded: false },
     ],
     get_current_code: () => codes.gh,
     move_entries: (args) => {
@@ -174,6 +174,7 @@ beforeEach(() => {
   onLocked.mockClear();
   stubPrefersDark(false);
   calls = mockCommands({
+    find_duplicates: () => [],
     get_settings: () => ({
       theme: 'system',
       autoLockMinutes: 5,
@@ -237,6 +238,20 @@ describe('TouchDashboard', () => {
     expect(await screen.findByRole('dialog', { name: 'Groups' })).toBeTruthy();
   });
 
+  it('looks for duplicates from the settings', async () => {
+    await renderDashboard();
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Find duplicates' }));
+    expect(await screen.findByText(/^No duplicates/)).toBeTruthy();
+  });
+
+  it('changes the master password from the settings', async () => {
+    await renderDashboard();
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Change master password' }));
+    expect(await screen.findByLabelText('Current password', { selector: 'input' })).toBeTruthy();
+  });
+
   it('copies a code with a tap on its row', async () => {
     await renderDashboard();
 
@@ -281,7 +296,7 @@ describe('TouchDashboard', () => {
       }),
       list_entries: () =>
         entries.map((entry) => ({ ...entry, groupId: groupOf[entry.id] ?? null })),
-      list_groups: () => [{ id: 'work', name: 'Work' }],
+      list_groups: () => [{ id: 'work', name: 'Work', folded: false }],
       get_current_code: (args) =>
         codes[args !== undefined && 'entryId' in args ? String(args.entryId) : ''],
       move_entries: () => {
@@ -474,8 +489,8 @@ describe('TouchDashboard', () => {
       list_entries: () =>
         entries.map((entry) => ({ ...entry, groupId: entry.id === 'gh' ? 'home' : 'work' })),
       list_groups: () => [
-        { id: 'work', name: 'Work' },
-        { id: 'home', name: 'Home' },
+        { id: 'work', name: 'Work', folded: false },
+        { id: 'home', name: 'Home', folded: false },
       ],
       get_current_code: () => codes.gh,
       add_entry_from_uri: () => 'aws',
@@ -680,7 +695,7 @@ describe('TouchDashboard', () => {
     const groupOf: Record<string, string | null> = { gh: 'work', aws: 'work' };
     calls = mockCommands({
       list_entries: () => entries.map((entry) => ({ ...entry, groupId: groupOf[entry.id] })),
-      list_groups: () => [{ id: 'work', name: 'Work' }],
+      list_groups: () => [{ id: 'work', name: 'Work', folded: false }],
       get_current_code: () => codes.gh,
       move_entries: (args) => {
         const { entryIds, groupId } = args as { entryIds: string[]; groupId: string | null };

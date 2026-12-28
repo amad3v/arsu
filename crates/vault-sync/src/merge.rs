@@ -316,7 +316,8 @@ impl MergeSummary {
   /// Compares the live entries before and after a merge. An entry merged
   /// into another copy of its account (a tombstone whose successors lead
   /// to a live entry) is neither deleted nor, its successor, added: the
-  /// account is still there.
+  /// account is still there. When several were here, all but one count as
+  /// deleted: the list is that much shorter.
   fn between(before: &Replica, after: &Replica) -> Self {
     let before_entries: HashMap<Uuid, &Entry> = before.entries.iter().map(|e| (e.id, e)).collect();
     let after_ids: HashSet<Uuid> = after.entries.iter().map(|entry| entry.id).collect();
@@ -333,9 +334,11 @@ impl MergeSummary {
         .get(id)
         .and_then(|tombstone| successor_of(tombstone, &tombstones, |id| after_ids.contains(&id)));
       match survivor {
-        Some(survivor) => {
-          continued.insert(survivor);
+        // Only one account can live on in the survivor.
+        Some(survivor) if before_entries.contains_key(&survivor) || !continued.insert(survivor) => {
+          summary.deleted += 1;
         }
+        Some(_) => {}
         None => summary.deleted += 1,
       }
     }

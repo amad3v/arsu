@@ -49,16 +49,30 @@ const SEQUENCE_LEN: usize = 1;
 /// kind phones scan for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Advertising {
-  /// Arsu's service, nothing else: no name, no device data.
+  /// That it waits, nothing else: no name, no device data.
   Sync,
   /// An invitation's token, as the service's data, so the joining device
-  /// finds the device that shows *its* invitation. It replaces the
-  /// service list: both would not fit.
+  /// finds the device that shows *its* invitation.
   Pairing([u8; TOKEN_LEN]),
 }
 
-/// Whether a scanned device is an Arsu peripheral: it lists Arsu's
-/// service (waiting to sync) or carries data for it (waiting to pair).
+impl Advertising {
+  /// What to advertise as the data of [`SERVICE_UUID`], in place of the
+  /// list of services: both would not fit. `BlueZ` ignores that list for a
+  /// device paired with the computer, such as a phone it plays sound from,
+  /// but always reports the data.
+  #[must_use]
+  pub fn service_data(self) -> Vec<u8> {
+    match self {
+      // Any length but a token's; empty data might not be reported.
+      Self::Sync => vec![0],
+      Self::Pairing(token) => token.to_vec(),
+    }
+  }
+}
+
+/// Whether a scanned device is an Arsu peripheral: it carries data for
+/// Arsu's service or, waiting to sync with Arsu 2.1 or older, lists it.
 #[must_use]
 pub fn advertises_arsu<'a, S: BuildHasher>(
   services: impl IntoIterator<Item = &'a Uuid>,

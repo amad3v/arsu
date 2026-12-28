@@ -10,8 +10,11 @@
 //! master password, scrypt or PBKDF2 in imports and exports — runs with
 //! no lock held, so the rest of the app stays responsive meanwhile.
 
+mod attempts;
 mod biometric;
+mod change_password;
 mod device;
+mod duplicates;
 mod entries;
 mod groups;
 mod live;
@@ -39,6 +42,7 @@ use crate::{
   password,
 };
 
+use attempts::Attempts;
 pub(crate) use live::{ChunkPeer, LiveRole, labels};
 use settings::SettingsState;
 use transfer::PendingImport;
@@ -105,6 +109,7 @@ pub struct AppState {
   /// instance of the app off the vault; see [`Self::storage`].
   storage: Mutex<Option<Arc<VaultStorage>>>,
   session: Mutex<Session>,
+  attempts: Mutex<Attempts>,
   settings: Mutex<SettingsState>,
   pending_import: Mutex<Option<PendingImport>>,
   copied_codes: CopiedCodes,
@@ -129,6 +134,7 @@ impl AppState {
         vault: None,
         last_activity: BootInstant::now(),
       }),
+      attempts: Mutex::new(Attempts::load(&attempts::path(paths.vault()))),
       settings: Mutex::new(SettingsState::load(SettingsStore::new(
         paths.settings().to_path_buf(),
       ))),
@@ -190,17 +196,20 @@ impl AppState {
     self.start_session(vault);
     // A key sealed for a vault that went missing cannot open this one.
     self.remove_biometric_slot()?;
+    self.forget_attempts();
     Ok(())
   }
 
   /// # Errors
   ///
-  /// Returns [`StorageError::NotFound`] if there is no vault, a
+  /// Returns [`StorageError::NotFound`] if there is no vault,
+  /// [`AppError::TooManyAttempts`] after too many wrong passwords, a
   /// [`crypto::CryptoError::Decrypt`] error for a wrong password (or a
   /// damaged file — the two are indistinguishable by design), or an
   /// error if the file is not a vault this version can read.
   pub fn unlock_vault(&self, master_password: &SecretString) -> Result<(), AppError> {
-    let vault = self.storage()?.open(master_password.expose().as_bytes())?;
+    let storage = self.storage()?;
+    let vault = self.attempt_password(|| Ok(storage.open(master_password.expose().as_bytes())?))?;
     self.start_session(vault);
     Ok(())
   }

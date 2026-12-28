@@ -8,7 +8,7 @@
 
 use std::{
   fs::{self, File, OpenOptions, TryLockError},
-  io,
+  io, mem,
   os::unix::fs::OpenOptionsExt,
   path::{Path, PathBuf},
   sync::{Mutex, MutexGuard, PoisonError},
@@ -83,6 +83,15 @@ impl UnlockedVault {
     Ok(self.key_matches(&candidate))
   }
 
+  /// Swap the key in memory. Returns the one it had.
+  fn set_key(&mut self, new: NewKey) -> NewKey {
+    NewKey {
+      key: mem::replace(&mut self.key, new.key),
+      salt: mem::replace(&mut self.salt, new.salt),
+      kdf_params: mem::replace(&mut self.kdf_params, new.kdf_params),
+    }
+  }
+
   /// Encrypt the payload into a complete vault file: a fresh nonce, the
   /// header as associated data, the current format version.
   fn seal(&self) -> Result<Vec<u8>, StorageError> {
@@ -96,6 +105,14 @@ impl UnlockedVault {
     let ciphertext = encrypt(&self.key, nonce, &plaintext, &header.to_bytes())?;
     Ok(header.encode(&ciphertext))
   }
+}
+
+/// A key for a vault, with what it was derived with: from
+/// [`VaultStorage::new_key`], for [`VaultStorage::rekey`].
+pub struct NewKey {
+  key: MasterKey,
+  salt: Salt,
+  kdf_params: KdfParams,
 }
 
 /// Whether a save shifts the backup ring.
@@ -412,32 +429,68 @@ impl VaultStorage {
     }
   }
 
-  /// Re-key `vault` under a fresh salt and this handle's parameters,
-  /// save it, and delete the backups, which are still sealed under the
-  /// weaker parameters and would otherwise remain the cheaper target
-  /// for an offline guessing attack.
+  /// Re-key `vault` under this handle's stronger parameters: its backups,
+  /// sealed under the weaker ones, would otherwise remain the cheaper
+  /// target for an offline guessing attack.
   fn upgrade_kdf(
     &self,
-    vault: UnlockedVault,
+    mut vault: UnlockedVault,
     master_password: &[u8],
   ) -> Result<UnlockedVault, StorageError> {
+    let new = self.new_key(master_password)?;
+    self.rekey(&mut vault, new)?;
+    Ok(vault)
+  }
+
+  /// Derive a new key from `master_password`, with a fresh salt and this
+  /// handle's parameters, for [`Self::rekey`]. The slow half of changing
+  /// the password, apart so that it runs without borrowing the vault.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`StorageError::Crypto`] if key derivation fails.
+  pub fn new_key(&self, master_password: &[u8]) -> Result<NewKey, StorageError> {
     let salt = generate_salt()?;
-    let upgraded = UnlockedVault {
+    Ok(NewKey {
       key: derive_key(master_password, &salt, &self.kdf_params)?,
       salt,
       kdf_params: self.kdf_params,
-      payload: vault.payload,
-    };
-    let bytes = upgraded.seal()?;
+    })
+  }
 
+  /// Save `vault` under `new` instead of its current key, then delete the
+  /// backups, which the old password still opens.
+  ///
+  /// # Errors
+  ///
+  /// [`StorageError::OldBackup`] if the vault has its new key but a backup
+  /// is left. On any other error, as for [`Self::save`], nothing changes
+  /// and the vault keeps its key.
+  pub fn rekey(&self, vault: &mut UnlockedVault, new: NewKey) -> Result<(), StorageError> {
+    let old = vault.set_key(new);
     let _guard = self.write_guard();
-    self.replace(&bytes, Backups::Keep)?;
-    for n in 1..=MAX_BACKUPS {
-      let backup = self.backup_path(n);
-      fs_util::remove_if_exists(&backup).map_err(StorageError::io(&backup))?;
+    let saved = vault
+      .seal()
+      .and_then(|bytes| self.replace(&bytes, Backups::Keep));
+    if let Err(error) = saved {
+      vault.set_key(old);
+      return Err(error);
     }
-    fs_util::sync_parent(&self.vault_path).map_err(StorageError::io(&self.vault_path))?;
-    Ok(upgraded)
+    self.delete_backups()
+  }
+
+  /// Delete every backup, going on past one that cannot be.
+  fn delete_backups(&self) -> Result<(), StorageError> {
+    let mut result = Ok(());
+    for n in 1..=MAX_BACKUPS {
+      let path = self.backup_path(n);
+      if let Err(source) = fs_util::remove_if_exists(&path) {
+        result = Err(StorageError::OldBackup { path, source });
+      }
+    }
+    // Best effort: the deletions are done, only not yet durable.
+    let _ = fs_util::sync_parent(&self.vault_path);
+    result
   }
 
   /// `<vault file name>.bak.<n>`, built on the `OsStr` so any file name
@@ -835,6 +888,77 @@ mod tests {
     // Opening with the weaker policy must not downgrade it again.
     let reopened = storage(&path).open(PASSWORD).unwrap();
     assert_eq!(reopened.kdf_params(), stronger);
+  }
+
+  #[test]
+  fn a_new_password_replaces_the_old_one_and_its_backups() {
+    let (dir, path) = temp_vault();
+    let storage = storage(&path);
+    let mut vault = storage.create(PASSWORD).unwrap();
+    vault.payload.entries.push(entry("kept"));
+    storage.save(&vault).unwrap();
+    storage.save(&vault).unwrap();
+    assert!(storage.backup_path(2).exists());
+    let old_salt = vault.salt();
+
+    let new = storage.new_key(b"another password").unwrap();
+    // Added while the new key was being derived.
+    vault.payload.entries.push(entry("late"));
+    storage.rekey(&mut vault, new).unwrap();
+
+    assert_ne!(vault.salt(), old_salt);
+    assert!(vault.verify_password(b"another password").unwrap());
+    for n in 1..=MAX_BACKUPS {
+      assert!(!storage.backup_path(n).exists(), "backup {n}");
+    }
+    assert!(temp_files(dir.path()).is_empty());
+    assert!(matches!(
+      storage.open(PASSWORD),
+      Err(StorageError::Crypto(crypto::CryptoError::Decrypt))
+    ));
+    let reopened = storage.open(b"another password").unwrap();
+    assert_eq!(labels(&reopened), ["kept", "late"]);
+
+    // The open vault goes on saving under the new key.
+    storage.save(&vault).unwrap();
+    assert!(storage.open(b"another password").is_ok());
+  }
+
+  #[test]
+  fn a_password_change_that_cannot_be_saved_changes_nothing() {
+    let (dir, path) = temp_vault();
+    let storage = storage(&path);
+    let mut vault = storage.create(PASSWORD).unwrap();
+    storage.save(&vault).unwrap();
+    let before = fs::read(&path).unwrap();
+    let new = storage.new_key(b"another password").unwrap();
+
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o500)).unwrap();
+    let result = storage.rekey(&mut vault, new);
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+
+    assert!(matches!(result, Err(StorageError::Io { .. })));
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert!(storage.backup_path(1).exists());
+    assert!(vault.verify_password(PASSWORD).unwrap());
+  }
+
+  #[test]
+  fn an_old_backup_that_cannot_be_deleted_is_reported_after_the_change() {
+    let (_dir, path) = temp_vault();
+    let storage = storage(&path);
+    let mut vault = storage.create(PASSWORD).unwrap();
+    // A directory can't be removed as a file.
+    fs::create_dir(storage.backup_path(1)).unwrap();
+    fs::write(storage.backup_path(2), "old").unwrap();
+    let new = storage.new_key(b"another password").unwrap();
+
+    let error = storage.rekey(&mut vault, new).unwrap_err();
+
+    assert!(matches!(error, StorageError::OldBackup { .. }), "{error}");
+    assert!(!storage.backup_path(2).exists(), "the others are deleted");
+    assert!(vault.verify_password(b"another password").unwrap());
+    assert!(storage.open(b"another password").is_ok());
   }
 
   #[test]

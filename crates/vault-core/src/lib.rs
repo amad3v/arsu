@@ -9,6 +9,7 @@
 
 mod account;
 pub mod cbor;
+mod duplicates;
 mod envelope;
 mod groups;
 mod payload;
@@ -16,6 +17,7 @@ mod secret;
 mod sync_state;
 
 pub use account::AccountKey;
+pub use duplicates::NotADuplicate;
 pub use envelope::{
   CURRENT_FORMAT_VERSION, EnvelopeHeader, HEADER_LEN, LEGACY_FORMAT_VERSION, MAGIC, VaultEnvelope,
 };

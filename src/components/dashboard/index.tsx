@@ -14,6 +14,7 @@ import { errorMessage, isAppError } from '@api/lib';
 import { AddEntryDialog } from '@cpt/add-entry-dialog';
 import { AppTitle, listSummary } from '@cpt/app-title';
 import { DeleteEntry } from '@cpt/delete-entry';
+import { FindDuplicates } from '@cpt/duplicates';
 import {
   createEntryCode,
   EntryCard,
@@ -96,6 +97,7 @@ export const Dashboard: Component<DashboardProps> = (props) => {
     groups: () => list.state.groups,
     oneOpen: () => settings.values.oneGroupOpen,
     searching: () => query().trim() !== '',
+    onFolded: list.saveFolded,
   });
   // The rows on screen, which the arrow keys move over: none of a collapsed group.
   const visibleIds = createMemo(() => view.shown().map((item) => item.entry.id));
@@ -114,6 +116,7 @@ export const Dashboard: Component<DashboardProps> = (props) => {
   const [deleteTarget, setDeleteTarget] = createSignal<EntrySummary | null>(null);
   const [exportTarget, setExportTarget] = createSignal<EntrySummary | null>(null);
   const [groupsOpen, setGroupsOpen] = createSignal(false);
+  const [duplicatesOpen, setDuplicatesOpen] = createSignal(false);
   const [moveTarget, setMoveTarget] = createSignal<EntrySummary | null>(null);
   const [addTo, setAddTo] = createSignal<Group | null>(null);
   // Not reactive: each holds the id of the row a dialog was opened from, read
@@ -312,7 +315,10 @@ export const Dashboard: Component<DashboardProps> = (props) => {
             aria-keyshortcuts={'Control+L'}
           />
           <span class={'mx-1 bg-border h-6 w-px'} aria-hidden={'true'} />
-          <SettingsMenu onGroups={() => setGroupsOpen(true)} />
+          <SettingsMenu
+            onGroups={() => setGroupsOpen(true)}
+            onDuplicates={() => setDuplicatesOpen(true)}
+          />
         </div>
       </header>
 
@@ -419,6 +425,18 @@ export const Dashboard: Component<DashboardProps> = (props) => {
         entries={list.state.entries}
         onClose={() => setGroupsOpen(false)}
         onChanged={() => void list.refresh()}
+        finalFocusEl={() => search() ?? null}
+      />
+
+      <FindDuplicates
+        open={duplicatesOpen()}
+        groups={list.state.groups}
+        onClose={() => setDuplicatesOpen(false)}
+        onRemoved={(entryIds) => {
+          entryIds.forEach(withdrawUndoFor);
+          setDuplicatesOpen(false);
+          void list.refresh();
+        }}
         finalFocusEl={() => search() ?? null}
       />
 

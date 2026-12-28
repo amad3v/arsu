@@ -46,13 +46,13 @@ export const Countdown: Component<CountdownProps> = (props) => {
       <Show when={props.expiresAt}>
         {(expiresAt) => (
           <span
-            class={'text-xs font-medium inline-flex gap-0.5 items-center tabular-nums'}
-            classList={{ 'text-base': props.large === true }}
+            class={'font-medium inline-flex gap-0.5 items-center tabular-nums'}
+            classList={{ 'text-base': props.large === true, 'text-xs': props.large !== true }}
           >
             <Show when={urgent()}>
               <i
-                class={'i-ph-timer size-3.5'}
-                classList={{ 'size-4.5': props.large === true }}
+                class={'i-ph-timer'}
+                classList={{ 'size-4.5': props.large === true, 'size-3.5': props.large !== true }}
                 aria-hidden={'true'}
               />
             </Show>
@@ -64,8 +64,8 @@ export const Countdown: Component<CountdownProps> = (props) => {
       <Show when={bar()} keyed>
         {(timing) => (
           <span
-            class={'countdown-track rounded-full bg-border h-1 w-10 overflow-hidden'}
-            classList={{ 'h-1.5 w-14': props.large === true }}
+            class={'countdown-track rounded-full bg-border overflow-hidden'}
+            classList={{ 'h-1.5 w-14': props.large === true, 'h-1 w-10': props.large !== true }}
           >
             <span
               class={'countdown-bar'}

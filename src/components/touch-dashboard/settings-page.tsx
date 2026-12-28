@@ -5,6 +5,7 @@ import { AUTO_LOCK_MINUTES } from '@api/settings';
 import { AboutDialog } from '@cpt/about-dialog';
 import { APP_NAME } from '@cpt/app-name';
 import { createTouchOverlay } from '@cpt/back-dismiss';
+import { ChangePassword } from '@cpt/change-password';
 import { useSettings } from '@cpt/settings';
 import { clipboardClearChoices, minutesLabel, secondsLabel } from '@cpt/settings/options';
 import { Sheet, SheetChoices } from '@cpt/sheet';
@@ -22,6 +23,7 @@ export interface SettingsPageProps {
   /** Called after a sync or pairing changed the vault. */
   onSynced: () => void;
   onGroups: () => void;
+  onDuplicates: () => void;
 }
 
 /** Which setting's choices are showing in the sheet. */
@@ -39,6 +41,9 @@ export const SettingsPage: Component<SettingsPageProps> = (props) => {
   const [themeOpen, setThemeOpen] = createSignal(false);
   const [aboutOpen, setAboutOpen] = createSignal(false);
   const [syncOpen, setSyncOpen] = createSignal(false);
+  const [passwordOpen, setPasswordOpen] = createSignal(false);
+  // Counts the password's changes: each turns biometric unlock off.
+  const [passwordChanges, setPasswordChanges] = createSignal(0);
 
   createTouchOverlay(
     () => props.open,
@@ -89,7 +94,12 @@ export const SettingsPage: Component<SettingsPageProps> = (props) => {
             </Group>
 
             <Group title={'Security'}>
-              <BiometricSetting />
+              <BiometricSetting refreshOn={passwordChanges()} />
+              <Row
+                icon={'i-ph-key'}
+                label={'Change master password'}
+                onSelect={() => setPasswordOpen(true)}
+              />
               <Row
                 icon={'i-ph-lock-simple'}
                 label={'Lock when idle for'}
@@ -106,6 +116,11 @@ export const SettingsPage: Component<SettingsPageProps> = (props) => {
 
             <Group title={'Accounts'}>
               <Row icon={'i-ph-folders'} label={'Groups'} onSelect={() => props.onGroups()} />
+              <Row
+                icon={'i-ph-copy-simple'}
+                label={'Find duplicates'}
+                onSelect={() => props.onDuplicates()}
+              />
             </Group>
 
             <Group title={'Devices'}>
@@ -155,6 +170,14 @@ export const SettingsPage: Component<SettingsPageProps> = (props) => {
       </Sheet>
 
       <ThemeSheet open={themeOpen()} onClose={() => setThemeOpen(false)} />
+      <ChangePassword
+        open={passwordOpen()}
+        onClose={() => setPasswordOpen(false)}
+        onChanged={() => {
+          setPasswordOpen(false);
+          setPasswordChanges((count) => count + 1);
+        }}
+      />
       <AboutDialog open={aboutOpen()} onClose={() => setAboutOpen(false)} />
       <SyncDialog
         open={syncOpen()}

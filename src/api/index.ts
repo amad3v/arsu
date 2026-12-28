@@ -83,6 +83,19 @@ export function unlockWithBiometric(): Promise<void> {
   return invoke('unlock_with_biometric');
 }
 
+/**
+ * Re-encrypts the vault under a new master password. It stays unlocked, its
+ * automatic backups are deleted and biometric unlock is turned off.
+ */
+export function changeMasterPassword(currentPassword: string, newPassword: string): Promise<void> {
+  return invoke('change_master_password', { currentPassword, newPassword });
+}
+
+/** The seconds left before the master password can be tried again; 0 if it can be now. */
+export function passwordWait(): Promise<number> {
+  return invoke<number>('password_wait');
+}
+
 /** The explicit "lock" action. No `vault-locked` event follows it. */
 export function lockVault(): Promise<void> {
   return invoke('lock_vault');
@@ -120,6 +133,11 @@ export function copyCode(code: string): Promise<void> {
   return invoke('copy_code', { code });
 }
 
+/** Copies an invitation's code, to paste on the device that joins; cleared as `copyCode`'s. */
+export function copyInvitationCode(code: string): Promise<void> {
+  return invoke('copy_invitation_code', { code });
+}
+
 /** Resolves to the new entry's id. */
 export function addEntryFromUri(uri: string): Promise<string> {
   return invoke<string>('add_entry_from_uri', { uri });
@@ -152,10 +170,30 @@ export function exportEntryQrWithBiometric(entryId: string): Promise<string> {
   return invoke<string>('export_entry_qr_with_biometric', { entryId });
 }
 
+// ─── Duplicates ──────────────────────────────────────────────────────────────
+
+/**
+ * The accounts that give the same codes, one set for each: the copy that stays
+ * first, then the ones removeDuplicates can remove.
+ */
+export function findDuplicates(): Promise<EntrySummary[][]> {
+  return invoke<EntrySummary[][]>('find_duplicates');
+}
+
+/** Removes copies findDuplicates listed. The backend never removes the last one. */
+export function removeDuplicates(entryIds: readonly string[]): Promise<void> {
+  return invoke('remove_duplicates', { entryIds });
+}
+
 // ─── Groups ──────────────────────────────────────────────────────────────────
 
 export function listGroups(): Promise<Group[]> {
   return invoke<Group[]>('list_groups');
+}
+
+/** Remembers which groups this device shows folded: these, and no other. */
+export function foldGroups(groupIds: readonly string[]): Promise<void> {
+  return invoke('fold_groups', { groupIds });
 }
 
 /** Resolves to the new group's id. */

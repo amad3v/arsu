@@ -157,6 +157,8 @@ pub struct GroupSummary {
   /// How commands name it. A rename changes it.
   pub id: String,
   pub name: String,
+  /// This device shows it folded.
+  pub folded: bool,
 }
 
 /// A computed code: the only form an entry's secret takes on its way
@@ -281,6 +283,15 @@ impl From<ManualEntryInput> for qr::ManualEntryInput {
 /// Returns [`AppError::InvalidEntryId`] if `id` is not a UUID.
 pub fn parse_entry_id(id: &str) -> Result<Uuid, AppError> {
   Uuid::parse_str(id).map_err(|_| AppError::InvalidEntryId(id.to_owned()))
+}
+
+/// As [`parse_entry_id`], for several.
+///
+/// # Errors
+///
+/// [`AppError::InvalidEntryId`] for the first that is not a UUID.
+pub fn parse_entry_ids(ids: &[String]) -> Result<Vec<Uuid>, AppError> {
+  ids.iter().map(|id| parse_entry_id(id)).collect()
 }
 
 /// Another authenticator's backup format.

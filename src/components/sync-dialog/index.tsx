@@ -12,6 +12,7 @@ import {
 } from 'solid-js';
 
 import {
+  copyInvitationCode,
   exportJoinFile,
   exportSyncFile,
   findBluetoothDevices,
@@ -61,6 +62,9 @@ const QR_PREFIX = 'ARSU-INVITE:';
  * aside (vault_sync::invitation's `CODE_CHARS`).
  */
 const CODE_CHARS = 55;
+
+/** How long the copy button shows that it copied. */
+const COPIED_MS = 1500;
 
 /** Whether `text` is a whole typed code, though not necessarily a right one. */
 const isWholeCode = (text: string) => text.replace(/[\s-]/g, '').length === CODE_CHARS;
@@ -310,7 +314,7 @@ const SyncPanel: Component<{ onSynced: () => void }> = (props) => {
           />
         </Match>
         <Match when={view() === 'invite'}>
-          <InviteView invitation={invitation()} onBack={() => show('devices')} />
+          <InviteView invitation={invitation()} onError={setError} onBack={() => show('devices')} />
         </Match>
         <Match when={view() === 'join'}>
           <JoinView
@@ -603,8 +607,31 @@ const BackButton: Component<{ onBack: () => void }> = (props) => (
 
 const InviteView: Component<{
   invitation: SyncInvitation | null;
+  onError: (message: string | null) => void;
   onBack: () => void;
 }> = (props) => {
+  const [copied, setCopied] = createSignal(false);
+  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+  let mounted = true;
+  onCleanup(() => {
+    mounted = false;
+    clearTimeout(copiedTimer);
+  });
+
+  async function copy(code: string) {
+    props.onError(null);
+    try {
+      await copyInvitationCode(code);
+    } catch (err) {
+      if (mounted) props.onError(errorMessage(err));
+      return;
+    }
+    if (!mounted) return;
+    setCopied(true);
+    clearTimeout(copiedTimer);
+    copiedTimer = setTimeout(() => setCopied(false), COPIED_MS);
+  }
+
   return (
     <>
       <BackButton onBack={props.onBack} />
@@ -616,12 +643,34 @@ const InviteView: Component<{
               alt={'Invitation QR code'}
               class={'p-2 border border-border rounded-lg bg-white size-64'}
             />
-            <code class={'text-sm tracking-wide font-mono text-center select-all break-all'}>
-              {shown().code}
-            </code>
+            <div class={'flex gap-1 items-center'}>
+              <code class={'text-sm tracking-wide font-mono text-center select-all'}>
+                {/* Wraps between two groups, never inside one. */}
+                <For each={shown().code.split('-')}>
+                  {(group, index) => (
+                    <>
+                      <Show when={index() > 0}>
+                        {'-'}
+                        <wbr />
+                      </Show>
+                      <span class={'whitespace-nowrap'}>{group}</span>
+                    </>
+                  )}
+                </For>
+              </code>
+              <IconifiedButton
+                class={'btn-ghost shrink-0 size-9'}
+                icon={copied() ? 'i-ph-check' : 'i-ph-copy'}
+                label={copied() ? 'Copied' : 'Copy the code'}
+                onClick={() => void copy(shown().code)}
+              />
+              <span class={'sr-only'} role={'status'}>
+                {copied() ? 'Copied the code' : ''}
+              </span>
+            </div>
             <p class={'subtle text-center'}>
               {
-                'On the other device, choose “Join with an invitation”, then scan this code (a computer types it). Keep this screen open until it has paired.'
+                'On the other device, choose “Join with an invitation”, then scan this code. On a computer, type or paste it. Keep this screen open until it has paired.'
               }
             </p>
             <p class={'text-xs text-text-muted'}>
@@ -684,7 +733,7 @@ const JoinView: Component<{
       <p class={'subtle text-sm'}>
         {TOUCH_UI
           ? 'Scan the QR code the other device shows, or open a picture of it.'
-          : 'Open a photo or a screenshot of the QR code the other device shows, or type its code.'}
+          : 'Open a photo or a screenshot of the QR code the other device shows, or enter its code. With a phone, it is easier to choose “Pair a new device” here and scan the code with the phone.'}
       </p>
       <div class={'flex flex-wrap gap-2'}>
         <Show when={TOUCH_UI}>
@@ -749,7 +798,7 @@ const CodeField: Component<{
   return (
     <div class={'flex flex-col gap-1'}>
       <label class={'label'} for={'sync-invitation-code'}>
-        {'Or type its code'}
+        {'Or type or paste its code'}
       </label>
       <input
         id={'sync-invitation-code'}

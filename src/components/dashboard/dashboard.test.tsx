@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library';
 import { Show } from 'solid-js';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -138,10 +138,26 @@ describe('Dashboard', () => {
     const reads = () => calls.filter((call) => call.cmd === 'list_groups').length;
 
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
-    await chooseMenuItem('Groups…', 2);
+    await chooseMenuItem('Groups…', 3);
     const dialog = await screen.findByRole('dialog', { name: 'Groups' });
     fireEvent.input(within(dialog).getByLabelText('New group'), { target: { value: 'Work' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }));
+
+    await waitFor(() => expect(reads()).toBe(2));
+  });
+
+  it('finds duplicates from the settings menu, and reads the list again once they are gone', async () => {
+    calls = mockCommands({
+      ...handlers,
+      find_duplicates: () => [entries.slice(0, 2)],
+      remove_duplicates: () => null,
+    });
+    await renderDashboard();
+    const reads = () => calls.filter((call) => call.cmd === 'list_entries').length;
+
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    await chooseMenuItem('Find duplicates…', 4);
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove 1 duplicate' }));
 
     await waitFor(() => expect(reads()).toBe(2));
   });
@@ -308,7 +324,7 @@ describe('Dashboard', () => {
       ...handlers,
       list_entries: () =>
         entries.map((entry) => (entry.id === 'gh' ? { ...entry, groupId: 'work' } : entry)),
-      list_groups: () => [{ id: 'work', name: 'Work' }],
+      list_groups: () => [{ id: 'work', name: 'Work', folded: false }],
     });
     await renderDashboard();
 
@@ -328,11 +344,39 @@ describe('Dashboard', () => {
     );
   });
 
+  it('comes back after a lock with the groups collapsed that were', async () => {
+    let folded: unknown = [];
+    calls = mockCommands({
+      ...handlers,
+      list_entries: () =>
+        entries.map((entry) => (entry.id === 'gh' ? { ...entry, groupId: 'work' } : entry)),
+      list_groups: () => [
+        { id: 'work', name: 'Work', folded: Array.isArray(folded) && folded.includes('work') },
+      ],
+      fold_groups: (args) => {
+        folded = args !== undefined && 'groupIds' in args ? args.groupIds : folded;
+        return null;
+      },
+    });
+    await renderDashboard();
+    const work = screen.getByRole('button', { name: /^Work/ });
+    work.focus();
+    fireEvent.click(work);
+    await waitFor(() => expect(folded).toEqual(['work']));
+
+    cleanup();
+    render(() => <Dashboard onLocked={onLocked} />);
+    await screen.findByRole('button', { name: /Copy the code for bob/ });
+
+    expect(screen.getByRole('button', { name: /^Work/ }).ariaExpanded).toBe('false');
+    expect(rowTitles()).toEqual(['AWS', 'bob@example.com']);
+  });
+
   it('has no row to copy or to highlight with every group collapsed, and searches in them', async () => {
     calls = mockCommands({
       ...handlers,
       list_entries: () => entries.map((entry) => ({ ...entry, groupId: 'work' })),
-      list_groups: () => [{ id: 'work', name: 'Work' }],
+      list_groups: () => [{ id: 'work', name: 'Work', folded: false }],
     });
     await renderDashboard();
     expect(searchField().getAttribute('aria-expanded')).toBe('true');
@@ -389,7 +433,7 @@ describe('Dashboard', () => {
     calls = mockCommands(
       syncable(() => ({
         entries: entries.map((entry) => ({ ...entry, groupId: 'work' })),
-        groups: [{ id: 'work', name }],
+        groups: [{ id: 'work', name, folded: false }],
       })),
       { events: true },
     );
@@ -407,14 +451,14 @@ describe('Dashboard', () => {
 
   it('keeps the accounts of a renamed group on screen, with another group collapsed', async () => {
     // A group's id is its lowercased name, so a rename moves its accounts to a new id.
-    let group: Group = { id: 'work', name: 'Work' };
+    let group: Group = { id: 'work', name: 'Work', folded: false };
     calls = mockCommands(
       syncable(() => ({
         entries: entries.map((entry) => ({
           ...entry,
           groupId: entry.id === 'aws' ? 'home' : group.id,
         })),
-        groups: [{ id: 'home', name: 'Home' }, group],
+        groups: [{ id: 'home', name: 'Home', folded: false }, group],
       })),
       { events: true },
     );
@@ -424,7 +468,7 @@ describe('Dashboard', () => {
     fireEvent.click(homeTrigger);
     await waitFor(() => expect(homeTrigger.getAttribute('aria-expanded')).toBe('false'));
 
-    group = { id: 'job', name: 'Job' };
+    group = { id: 'job', name: 'Job', folded: false };
     await sync();
 
     const grid = await screen.findByRole('grid', { name: 'Job', hidden: true });
@@ -445,8 +489,8 @@ describe('Dashboard', () => {
         return entries.map((entry) => ({ ...entry, groupId: groupOf[entry.id] ?? null }));
       },
       list_groups: () => [
-        { id: 'home', name: 'Home' },
-        { id: 'work', name: 'Work' },
+        { id: 'home', name: 'Home', folded: false },
+        { id: 'work', name: 'Work', folded: false },
       ],
       move_entries: (args) => {
         const { entryIds, groupId } = args as { entryIds: string[]; groupId: string | null };

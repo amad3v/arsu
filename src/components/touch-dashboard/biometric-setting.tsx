@@ -1,4 +1,4 @@
-import { createSignal, onMount, Show } from 'solid-js';
+import { createEffect, createSignal, on, Show } from 'solid-js';
 
 import { disableBiometricUnlock, enableBiometricUnlock } from '@api';
 import { errorMessage, isAppError } from '@api/lib';
@@ -10,6 +10,7 @@ import {
 } from '@cpt/biometric';
 import { Modal } from '@cpt/modal';
 import { PasswordField } from '@cpt/password-field';
+import { createPasswordWait } from '@cpt/password-wait';
 import { Switch } from '@cpt/switch';
 import { toaster } from '@cpt/toaster';
 
@@ -22,13 +23,21 @@ import type { Component } from 'solid-js';
  * asks for the master password, then Android asks for the fingerprint or
  * face; turning it off takes a tap.
  */
-export const BiometricSetting: Component = () => {
+export const BiometricSetting: Component<{
+  /** Its changes mean that the status may have too: it is read again. */
+  refreshOn?: unknown;
+}> = (props) => {
   const [status, setStatus] = createSignal<BiometricStatus>(NO_BIOMETRICS);
   const [enabling, setEnabling] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
 
   const refresh = async () => setStatus(await readBiometricStatus());
-  onMount(() => void refresh());
+  createEffect(
+    on(
+      () => props.refreshOn,
+      () => void refresh(),
+    ),
+  );
 
   async function turnOff() {
     if (busy()) return;
@@ -120,13 +129,14 @@ interface EnableFormProps {
 /** The modal's content; it lives only while the modal is open, and the password with it. */
 const EnableForm: Component<EnableFormProps> = (props) => {
   const [password, setPassword] = createSignal('');
+  const wait = createPasswordWait();
   const [passwordError, setPasswordError] = createSignal<string | null>(null);
   const [error, setError] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal(false);
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
-    if (busy() || password() === '') return;
+    if (busy() || wait.waiting() || password() === '') return;
     setBusy(true);
     setPasswordError(null);
     setError(null);
@@ -134,6 +144,7 @@ const EnableForm: Component<EnableFormProps> = (props) => {
       await enableBiometricUnlock(password());
       props.onEnabled();
     } catch (err) {
+      if (wait.onFailure(err)) return;
       if (isAppError(err, 'WrongPassword')) setPasswordError('Incorrect password.');
       else setError(enableErrorMessage(err) ?? 'Cancelled. Nothing was changed.');
     } finally {
@@ -157,7 +168,7 @@ const EnableForm: Component<EnableFormProps> = (props) => {
           setPassword(value);
           setPasswordError(null);
         }}
-        error={passwordError()}
+        error={wait.message() ?? passwordError()}
         autocomplete={'current-password'}
         required
       />
@@ -170,10 +181,10 @@ const EnableForm: Component<EnableFormProps> = (props) => {
       </Show>
       <button
         class={'btn-primary text-base min-h-12 w-full'}
-        disabled={busy() || password() === ''}
+        disabled={busy() || wait.waiting() || password() === ''}
         type={'submit'}
       >
-        {busy() ? 'Waiting for biometrics…' : 'Continue'}
+        {busy() ? 'Waiting for biometrics…' : wait.buttonLabel('Continue')}
       </button>
       <p class={'subtle'}>
         {
